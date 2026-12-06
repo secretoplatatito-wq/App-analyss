@@ -24,4 +24,4 @@
 ## Cross-Platform & CI/CD
 - **Android Build**: `./gradlew testDebugUnitTest assembleDebug`
 - **iOS Companion Package**: `swift build --package-path ios && swift test --package-path ios` (focuses on device memory, thermal state, storage, and battery status within iOS sandbox rules).
-- **CI/CD**: Configured in `.github/workflows/ci-cd.yml` for automated Android APK builds, unit tests, and iOS Swift package verification.
+- **CI/CD & Releases**: Configured in `.github/workflows/ci-cd.yml` to run Android unit tests, build Debug/Release APKs and Release AABs, verify the iOS Swift package, and automatically publish downloadable APKs/AABs to **GitHub Releases** on every push to `main`/`master`, version tag (`v*`), or manual workflow run. For production Play signing, add `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` to GitHub repository secrets (otherwise CI signs with a temporary build key).
