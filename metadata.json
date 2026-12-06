@@ -1,0 +1,6 @@
+{
+  "name": "App Analysis",
+  "description": "Lightweight real-time Android system diagnostic, RAM, network, cache, thermal, battery health, and hardware spec monitor with root maintenance support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

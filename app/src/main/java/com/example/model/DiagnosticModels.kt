@@ -1,0 +1,174 @@
+package com.example.model
+
+enum class NavTab {
+    APPS,
+    DIAGNOSTICS,
+    SPECS,
+}
+
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+}
+
+enum class SortFilterMode(val label: String) {
+    ACTIVE_RAM("Active RAM"),
+    INTERNET("Internet"),
+    TOP_RAM("Top RAM"),
+    CACHE("Cache"),
+    STORAGE("Storage"),
+    BATTERY("Battery"),
+}
+
+enum class BatchActionType(val title: String) {
+    CLEAR_CACHE("Clear Cache"),
+    CLEAR_RAM("Clear RAM"),
+    FORCE_STOP("Force Stop"),
+    UNINSTALL("Uninstall"),
+}
+
+data class AppMetricEntry(
+    val packageName: String,
+    val appName: String,
+    val uid: Int,
+    val isSystemApp: Boolean,
+    val isActive: Boolean,
+    val isBackgroundInactive: Boolean,
+    val ramBytes: Long,
+    val ramPercent: Float,
+    val netRxBytesPerSec: Long,
+    val netTxBytesPerSec: Long,
+    val totalDataBytes: Long,
+    val cacheBytes: Long,
+    val appSizeBytes: Long,
+    val dataSizeBytes: Long,
+    val batterySharePercent: Float,
+    val pidList: List<Int> = emptyList(),
+) {
+    val netSpeedBytesPerSec: Long
+        get() = netRxBytesPerSec + netTxBytesPerSec
+
+    val isUsingInternet: Boolean
+        get() = netSpeedBytesPerSec > 0L
+
+    val totalStorageBytes: Long
+        get() = appSizeBytes + dataSizeBytes + cacheBytes
+}
+
+data class ThermalZoneInfo(
+    val name: String,
+    val tempCelsius: Float,
+)
+
+data class BatteryHealthInfo(
+    val levelPercent: Int = 0,
+    val statusLabel: String = "Unknown",
+    val healthLabel: String = "Unknown",
+    val healthPercent: Int? = null,
+    val cycleCount: Int? = null,
+    val designCapacityMah: Int? = null,
+    val currentFullCapacityMah: Int? = null,
+    val voltageMv: Int = 0,
+    val currentMa: Int? = null,
+    val temperatureCelsius: Float = 0f,
+    val isCharging: Boolean = false,
+    val pluggedType: String = "Battery",
+    val technology: String = "Li-ion",
+)
+
+data class SystemTelemetry(
+    val totalRamBytes: Long = 0L,
+    val freeRamBytes: Long = 0L,
+    val totalStorageBytes: Long = 0L,
+    val freeStorageBytes: Long = 0L,
+    val downloadBytesPerSec: Long = 0L,
+    val uploadBytesPerSec: Long = 0L,
+    val totalSessionRxBytes: Long = 0L,
+    val totalSessionTxBytes: Long = 0L,
+    val networkType: String = "Checking...",
+    val linkDownstreamKbps: Int = 0,
+    val cpuTempCelsius: Float? = null,
+    val thermalZones: List<ThermalZoneInfo> = emptyList(),
+    val batteryHealth: BatteryHealthInfo = BatteryHealthInfo(),
+    val appFootprintMb: Float = 0f,
+    val isRootAvailable: Boolean = false,
+    val isUsageStatsGranted: Boolean = false,
+    val lastScanTimestampMs: Long = 0L,
+) {
+    val usedRamBytes: Long
+        get() = (totalRamBytes - freeRamBytes).coerceAtLeast(0L)
+
+    val usedRamPercent: Float
+        get() = if (totalRamBytes > 0L) (usedRamBytes.toFloat() / totalRamBytes.toFloat()) * 100f else 0f
+
+    val usedStorageBytes: Long
+        get() = (totalStorageBytes - freeStorageBytes).coerceAtLeast(0L)
+
+    val usedStoragePercent: Float
+        get() = if (totalStorageBytes > 0L) (usedStorageBytes.toFloat() / totalStorageBytes.toFloat()) * 100f else 0f
+}
+
+data class CameraSpecInfo(
+    val id: String,
+    val facing: String,
+    val megapixels: String,
+    val resolution: String,
+    val apertures: String,
+    val focalLengths: String,
+    val hardwareLevel: String,
+    val hasFlash: Boolean,
+)
+
+data class DeviceSpecsInfo(
+    val deviceName: String = "",
+    val manufacturer: String = "",
+    val model: String = "",
+    val board: String = "",
+    val hardware: String = "",
+    val socManufacturer: String = "",
+    val socModel: String = "",
+    val abis: String = "",
+    val cpuCores: Int = 0,
+    val cpuFrequenciesMhz: List<Int> = emptyList(),
+    val cpuMaxMhz: Int = 0,
+    val cpuGovernor: String = "Unknown",
+    val totalRamLabel: String = "",
+    val zramSwapLabel: String = "N/A",
+    val internalStorageLabel: String = "",
+    val displayResolution: String = "",
+    val displayDpi: String = "",
+    val refreshRateHz: Float = 60f,
+    val hdrCapabilities: String = "Standard",
+    val androidVersion: String = "",
+    val apiLevel: Int = 0,
+    val securityPatch: String = "",
+    val kernelVersion: String = "",
+    val seLinuxStatus: String = "Unknown",
+    val cameras: List<CameraSpecInfo> = emptyList(),
+    val sensorsCount: Int = 0,
+    val keySensors: List<String> = emptyList(),
+)
+
+sealed interface ConfirmDialogState {
+    data class SingleForceStop(val app: AppMetricEntry) : ConfirmDialogState
+    data class SingleKill(val app: AppMetricEntry) : ConfirmDialogState
+    data class BatchConfirm(
+        val action: BatchActionType,
+        val apps: List<AppMetricEntry>,
+    ) : ConfirmDialogState
+
+    data class TripleUninstall(
+        val apps: List<AppMetricEntry>,
+        val step: Int, // 1, 2, or 3
+        val acknowledgedFinalWarning: Boolean = false,
+    ) : ConfirmDialogState
+}
+
+data class DiagnosticSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val refreshIntervalMs: Long = 2000L,
+    val useFahrenheit: Boolean = false,
+    val rootEnabled: Boolean = true,
+    val showSystemApps: Boolean = false,
+)

@@ -1,0 +1,192 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.model.DeviceSpecsInfo
+
+@Composable
+fun DeviceSpecsScreen(
+    specs: DeviceSpecsInfo,
+    isRootAvailable: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("device_specs_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "soc_cpu") {
+            SpecSectionCard(
+                icon = Icons.Rounded.Memory,
+                title = "Chipset & CPU",
+            ) {
+                SpecRow("Device", specs.deviceName)
+                SpecRow("SoC / Platform", "${specs.socManufacturer} ${specs.socModel}".trim())
+                SpecRow("Hardware / Board", "${specs.hardware} (${specs.board})")
+                SpecRow("ABI Architecture", specs.abis)
+                SpecRow("CPU Cores", "${specs.cpuCores} cores (Max ${specs.cpuMaxMhz} MHz)")
+                SpecRow("CPU Governor", specs.cpuGovernor)
+                if (specs.cpuFrequenciesMhz.isNotEmpty()) {
+                    SpecRow(
+                        "Live Core Clocks",
+                        specs.cpuFrequenciesMhz.joinToString(" · ") { "${it}MHz" },
+                    )
+                }
+            }
+        }
+
+        item(key = "memory_storage") {
+            SpecSectionCard(
+                icon = Icons.Rounded.Storage,
+                title = "Memory & Storage",
+            ) {
+                SpecRow("Total RAM", specs.totalRamLabel)
+                SpecRow("ZRAM / Swap", specs.zramSwapLabel)
+                SpecRow("Internal Storage", specs.internalStorageLabel)
+            }
+        }
+
+        item(key = "camera_specs") {
+            SpecSectionCard(
+                icon = Icons.Rounded.CameraAlt,
+                title = "Camera Sensors (${specs.cameras.size})",
+            ) {
+                if (specs.cameras.isEmpty()) {
+                    Text(
+                        text = "No camera hardware reported on this device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    specs.cameras.forEachIndexed { idx, cam ->
+                        if (idx > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        SpecRow("${cam.facing} (ID ${cam.id})", "${cam.megapixels} (${cam.resolution})")
+                        SpecRow("Optics", "Aperture ${cam.apertures} · Focal ${cam.focalLengths}")
+                        SpecRow("Capabilities", "${cam.hardwareLevel} · Flash: ${if (cam.hasFlash) "Yes" else "No"}")
+                    }
+                }
+            }
+        }
+
+        item(key = "display_os") {
+            SpecSectionCard(
+                icon = Icons.Rounded.PhoneAndroid,
+                title = "Display & OS",
+            ) {
+                SpecRow("Resolution", "${specs.displayResolution} (${specs.displayDpi})")
+                SpecRow("Refresh Rate", "${specs.refreshRateHz.toInt()} Hz")
+                SpecRow("HDR Support", specs.hdrCapabilities)
+                SpecRow("Android Version", "Android ${specs.androidVersion} (API ${specs.apiLevel})")
+                SpecRow("Security Patch", specs.securityPatch)
+                SpecRow("Kernel", specs.kernelVersion)
+                SpecRow("SELinux / Root", "${specs.seLinuxStatus} · ${if (isRootAvailable) "Rooted" else "Non-Root"}")
+            }
+        }
+
+        item(key = "sensors") {
+            SpecSectionCard(
+                icon = Icons.Rounded.Sensors,
+                title = "Hardware Sensors (${specs.sensorsCount})",
+            ) {
+                if (specs.keySensors.isEmpty()) {
+                    Text(
+                        text = "No hardware sensors enumerated.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = specs.keySensors.joinToString("\n") { "• $it" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecSectionCard(
+    icon: ImageVector,
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SpecRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.42f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(0.58f),
+        )
+    }
+}
