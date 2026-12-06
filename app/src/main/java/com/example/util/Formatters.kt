@@ -1,5 +1,7 @@
 package com.example.util
 
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 object Formatters {
@@ -39,5 +41,23 @@ object Formatters {
 
     fun formatPercent(percent: Float): String {
         return String.format(Locale.US, "%.1f%%", percent.coerceIn(0f, 100f))
+    }
+
+    fun formatDuration(ms: Long): String {
+        if (ms <= 0L) return "0m"
+        val totalSec = ms / 1000L
+        val days = totalSec / 86400L
+        val hours = (totalSec % 86400L) / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        return buildString {
+            if (days > 0) append("${days}d ")
+            if (hours > 0 || days > 0) append("${hours}h ")
+            append("${mins}m")
+        }.trim()
+    }
+
+    fun formatDate(epochMs: Long): String {
+        if (epochMs <= 0L) return "Unknown"
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochMs))
     }
 }

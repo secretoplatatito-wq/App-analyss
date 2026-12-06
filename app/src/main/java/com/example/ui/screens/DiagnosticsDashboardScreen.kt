@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -19,13 +21,17 @@ import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -47,6 +54,7 @@ import com.example.model.BatteryHealthInfo
 import com.example.model.SystemTelemetry
 import com.example.ui.theme.LocalDiagnosticColors
 import com.example.util.Formatters
+import java.util.Locale
 
 @Composable
 fun DiagnosticsDashboardScreen(
@@ -54,7 +62,11 @@ fun DiagnosticsDashboardScreen(
     allApps: List<AppMetricEntry>,
     speedHistoryDownKbps: List<Float>,
     speedHistoryUpKbps: List<Float>,
+    tempHistoryCelsius: List<Float>,
+    isTestingPing: Boolean,
     useFahrenheit: Boolean,
+    onRunLatencyTest: () -> Unit,
+    onExportReport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val diagColors = LocalDiagnosticColors.current
@@ -72,7 +84,15 @@ fun DiagnosticsDashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1. Battery Health Card (Apple-style Capacity % + Cycle Count)
+        // 0. Live Pressure & CPU Gauges + Export Report
+        item(key = "pressure_gauges") {
+            SystemPressureOverviewCard(
+                telemetry = telemetry,
+                onExportReport = onExportReport,
+            )
+        }
+
+        // 1. Battery Health Card (Apple-style Capacity % + Cycle Count + Wattage)
         item(key = "battery_health") {
             BatteryHealthCard(
                 battery = telemetry.batteryHealth,
@@ -80,20 +100,23 @@ fun DiagnosticsDashboardScreen(
             )
         }
 
-        // 2. Thermal & Temperature Zones Card
+        // 2. Thermal & Temperature Zones Card + Trend Sparkline
         item(key = "thermal_zones") {
             ThermalDiagnosticsCard(
                 telemetry = telemetry,
+                tempHistory = tempHistoryCelsius,
                 useFahrenheit = useFahrenheit,
             )
         }
 
-        // 3. Real-Time Internet Speed & Throughput Graph
+        // 3. Real-Time Internet Speed, Signal & Interactive Ping Test
         item(key = "network_speed") {
             NetworkSpeedCard(
                 telemetry = telemetry,
                 downHistory = speedHistoryDownKbps,
                 upHistory = speedHistoryUpKbps,
+                isTestingPing = isTestingPing,
+                onRunLatencyTest = onRunLatencyTest,
             )
         }
 
@@ -159,6 +182,129 @@ fun DiagnosticsDashboardScreen(
 }
 
 @Composable
+private fun SystemPressureOverviewCard(
+    telemetry: SystemTelemetry,
+    onExportReport: () -> Unit,
+) {
+    val diagColors = LocalDiagnosticColors.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "System Health Overview",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = buildString {
+                            append("Uptime ${Formatters.formatDuration(telemetry.uptimeMs)}")
+                            if (telemetry.cpuLoadAverage.isNotBlank()) {
+                                append(" · Load ${telemetry.cpuLoadAverage}")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onExportReport,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("export_report_button"),
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Export", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                RadialGauge(
+                    title = "RAM Used",
+                    percent = telemetry.usedRamPercent,
+                    centerText = "${telemetry.usedRamPercent.toInt()}%",
+                    color = diagColors.ram,
+                )
+                RadialGauge(
+                    title = "Storage",
+                    percent = telemetry.usedStoragePercent,
+                    centerText = "${telemetry.usedStoragePercent.toInt()}%",
+                    color = diagColors.cache,
+                )
+                RadialGauge(
+                    title = "CPU Load",
+                    percent = telemetry.cpuUsagePercent ?: 0f,
+                    centerText = telemetry.cpuUsagePercent?.let { "${it.toInt()}%" } ?: "N/A",
+                    color = diagColors.healthy,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadialGauge(
+    title: String,
+    percent: Float,
+    centerText: String,
+    color: Color,
+) {
+    val track = MaterialTheme.colorScheme.surfaceContainerHigh
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(72.dp),
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val stroke = 7.dp.toPx()
+                drawArc(
+                    color = track,
+                    startAngle = 135f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    color = color,
+                    startAngle = 135f,
+                    sweepAngle = 270f * (percent.coerceIn(0f, 100f) / 100f),
+                    useCenter = false,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+            Text(
+                text = centerText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = color,
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun BatteryHealthCard(
     battery: BatteryHealthInfo,
     useFahrenheit: Boolean,
@@ -214,7 +360,6 @@ private fun BatteryHealthCard(
                     }
                 }
 
-                // Circular Capacity Gauge
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.size(64.dp),
@@ -267,10 +412,11 @@ private fun BatteryHealthCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatChip(
-                    label = "Voltage / Current",
+                    label = "Power Draw",
                     value = buildString {
                         append("${battery.voltageMv} mV")
                         if (battery.currentMa != null) append(" · ${battery.currentMa} mA")
+                        if (battery.wattageWatts != null) append(" (${String.format(Locale.US, "%.1fW", battery.wattageWatts)})")
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -291,6 +437,7 @@ private fun BatteryHealthCard(
 @Composable
 private fun ThermalDiagnosticsCard(
     telemetry: SystemTelemetry,
+    tempHistory: List<Float>,
     useFahrenheit: Boolean,
 ) {
     val diagColors = LocalDiagnosticColors.current
@@ -350,6 +497,30 @@ private fun ThermalDiagnosticsCard(
                     .clip(RoundedCornerShape(3.dp)),
             )
 
+            if (tempHistory.size >= 2) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                ) {
+                    val minT = (tempHistory.minOrNull() ?: 25f) - 2f
+                    val maxT = ((tempHistory.maxOrNull() ?: 45f) + 2f).coerceAtLeast(minT + 4f)
+                    val path = Path()
+                    val stepX = size.width / (tempHistory.size - 1).coerceAtLeast(1)
+                    tempHistory.forEachIndexed { idx, t ->
+                        val x = idx * stepX
+                        val norm = ((t - minT) / (maxT - minT)).coerceIn(0f, 1f)
+                        val y = size.height - norm * (size.height - 6f) - 3f
+                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = path,
+                        color = tempColor,
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+            }
+
             if (telemetry.thermalZones.isNotEmpty()) {
                 telemetry.thermalZones.take(6).forEach { zone ->
                     Row(
@@ -387,6 +558,8 @@ private fun NetworkSpeedCard(
     telemetry: SystemTelemetry,
     downHistory: List<Float>,
     upHistory: List<Float>,
+    isTestingPing: Boolean,
+    onRunLatencyTest: () -> Unit,
 ) {
     val diagColors = LocalDiagnosticColors.current
 
@@ -409,6 +582,7 @@ private fun NetworkSpeedCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.NetworkCheck,
@@ -422,11 +596,34 @@ private fun NetworkSpeedCard(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "${telemetry.networkType} · Link ${telemetry.linkDownstreamKbps / 1000} Mbps",
+                            text = buildString {
+                                append("${telemetry.networkType} · ${telemetry.linkDownstreamKbps / 1000} Mbps")
+                                if (telemetry.signalStrengthDbm != null) {
+                                    append(" · ${telemetry.signalStrengthDbm} dBm")
+                                }
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+
+                FilledTonalButton(
+                    onClick = onRunLatencyTest,
+                    enabled = !isTestingPing,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("ping_test_button"),
+                ) {
+                    Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = when {
+                            isTestingPing -> "..."
+                            telemetry.pingLatencyMs != null -> "${telemetry.pingLatencyMs} ms"
+                            else -> "Ping"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
             }
 
@@ -448,7 +645,7 @@ private fun NetworkSpeedCard(
                 )
             }
 
-            // Live Throughput Sparkline
+            // Live Throughput Sparkline with gradient fill
             if (downHistory.size >= 2) {
                 val downColor = diagColors.internet
                 val upColor = diagColors.ram
@@ -456,7 +653,7 @@ private fun NetworkSpeedCard(
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(72.dp),
+                        .height(78.dp),
                 ) {
                     val maxVal = (downHistory.maxOrNull() ?: 1f)
                         .coerceAtLeast(upHistory.maxOrNull() ?: 1f)
@@ -469,24 +666,42 @@ private fun NetworkSpeedCard(
                         strokeWidth = 1.dp.toPx(),
                     )
 
-                    fun drawSeries(values: List<Float>, color: Color) {
+                    fun drawSeries(values: List<Float>, color: Color, fillArea: Boolean) {
                         if (values.size < 2) return
-                        val path = Path()
+                        val strokePath = Path()
+                        val areaPath = Path()
                         val stepX = size.width / (values.size - 1).coerceAtLeast(1)
                         values.forEachIndexed { idx, v ->
                             val x = idx * stepX
                             val y = size.height - ((v / maxVal).coerceIn(0f, 1f) * (size.height - 8f)) - 4f
-                            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            if (idx == 0) {
+                                strokePath.moveTo(x, y)
+                                areaPath.moveTo(x, size.height)
+                                areaPath.lineTo(x, y)
+                            } else {
+                                strokePath.lineTo(x, y)
+                                areaPath.lineTo(x, y)
+                            }
+                        }
+                        if (fillArea) {
+                            areaPath.lineTo(size.width, size.height)
+                            areaPath.close()
+                            drawPath(
+                                path = areaPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(color.copy(alpha = 0.22f), Color.Transparent),
+                                ),
+                            )
                         }
                         drawPath(
-                            path = path,
+                            path = strokePath,
                             color = color,
                             style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
                         )
                     }
 
-                    drawSeries(downHistory, downColor)
-                    drawSeries(upHistory, upColor)
+                    drawSeries(downHistory, downColor, fillArea = true)
+                    drawSeries(upHistory, upColor, fillArea = false)
                 }
             }
 

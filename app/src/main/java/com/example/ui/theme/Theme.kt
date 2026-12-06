@@ -12,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.example.model.AppStylePreset
 
 data class DiagnosticColors(
     val ram: Color,
@@ -37,10 +38,10 @@ val LocalDiagnosticColors = staticCompositionLocalOf {
     )
 }
 
-private val LightColorScheme = lightColorScheme(
-    primary = GoogleBlueLight,
+private fun buildLightColorScheme(primaryColor: Color, primaryContainer: Color) = lightColorScheme(
+    primary = primaryColor,
     onPrimary = Color.White,
-    primaryContainer = RamBlueContainerLight,
+    primaryContainer = primaryContainer,
     onPrimaryContainer = Color(0xFF062E6F),
     secondary = HealthyGreenLight,
     onSecondary = Color.White,
@@ -66,10 +67,10 @@ private val LightColorScheme = lightColorScheme(
     outline = OutlineLight,
 )
 
-private val DarkColorScheme = darkColorScheme(
-    primary = GoogleBlueDark,
-    onPrimary = Color(0xFF062E6F),
-    primaryContainer = RamBlueContainerDark,
+private fun buildDarkColorScheme(primaryColor: Color, primaryContainer: Color) = darkColorScheme(
+    primary = primaryColor,
+    onPrimary = Color(0xFF041E49),
+    primaryContainer = primaryContainer,
     onPrimaryContainer = Color(0xFFD3E3FD),
     secondary = HealthyGreenDark,
     onSecondary = Color(0xFF052E16),
@@ -89,8 +90,8 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = OnSurfaceDark,
     surfaceVariant = Color(0xFF1E293B),
     surfaceContainerLow = SurfaceCardDark,
-    surfaceContainer = Color(0xFF1E293B),
-    surfaceContainerHigh = Color(0xFF283548),
+    surfaceContainer = Color(0xFF1A253C),
+    surfaceContainerHigh = Color(0xFF25324D),
     onSurfaceVariant = OnSurfaceVariantDark,
     outline = OutlineDark,
 )
@@ -98,16 +99,26 @@ private val DarkColorScheme = darkColorScheme(
 @Composable
 fun AppAnalysisTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false,
+    stylePreset: AppStylePreset = AppStylePreset.GOOGLE,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        stylePreset == AppStylePreset.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+        stylePreset == AppStylePreset.CYBER -> {
+            if (darkTheme) buildDarkColorScheme(CyberCyanDark, Color(0xFF0C4A6E))
+            else buildLightColorScheme(CyberCyanLight, Color(0xFFE0F2FE))
+        }
+        stylePreset == AppStylePreset.EMERALD -> {
+            if (darkTheme) buildDarkColorScheme(EmeraldPrimaryDark, Color(0xFF064E3B))
+            else buildLightColorScheme(EmeraldPrimaryLight, Color(0xFFD1FAE5))
+        }
+        else -> {
+            if (darkTheme) buildDarkColorScheme(GoogleBlueDark, RamBlueContainerDark)
+            else buildLightColorScheme(GoogleBlueLight, RamBlueContainerLight)
+        }
     }
 
     val diagnosticColors = if (darkTheme) {

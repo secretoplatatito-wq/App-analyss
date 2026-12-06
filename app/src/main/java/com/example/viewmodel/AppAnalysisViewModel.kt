@@ -8,6 +8,7 @@ import com.example.data.MaintenanceOutcome
 import com.example.data.SettingsStore
 import com.example.data.SystemTelemetryRepository
 import com.example.model.AppMetricEntry
+import com.example.model.AppStylePreset
 import com.example.model.BatchActionType
 import com.example.model.ConfirmDialogState
 import com.example.model.DeviceSpecsInfo
@@ -34,25 +35,31 @@ sealed interface UiEffect {
     data class ShowMessage(val message: String) : UiEffect
     data class OpenAppSettings(val packageName: String) : UiEffect
     data class LaunchUninstall(val packageName: String) : UiEffect
+    data class LaunchApp(val packageName: String) : UiEffect
+    data class ShareText(val reportText: String) : UiEffect
 }
 
 data class MainUiState(
     val currentTab: NavTab = NavTab.APPS,
     val isInitialLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val isTestingPing: Boolean = false,
     val telemetry: SystemTelemetry = SystemTelemetry(),
     val allApps: List<AppMetricEntry> = emptyList(),
     val visibleApps: List<AppMetricEntry> = emptyList(),
     val searchQuery: String = "",
     val sortMode: SortFilterMode = SortFilterMode.ACTIVE_RAM,
+    val sortAscending: Boolean = false,
     val selectedPackages: Set<String> = emptySet(),
     val isMultiSelectActive: Boolean = false,
+    val inspectedApp: AppMetricEntry? = null,
     val confirmDialog: ConfirmDialogState? = null,
     val showSettingsSheet: Boolean = false,
     val settings: DiagnosticSettings = DiagnosticSettings(),
     val deviceSpecs: DeviceSpecsInfo = DeviceSpecsInfo(),
     val speedHistoryDownKbps: List<Float> = emptyList(),
     val speedHistoryUpKbps: List<Float> = emptyList(),
+    val tempHistoryCelsius: List<Float> = emptyList(),
 )
 
 class AppAnalysisViewModel(application: Application) : AndroidViewModel(application) {
@@ -110,10 +117,16 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
                 apps = scannedApps,
                 query = state.searchQuery,
                 mode = state.sortMode,
+                ascending = state.sortAscending,
             )
             val downHistory = (state.speedHistoryDownKbps + (telemetry.downloadBytesPerSec / 1024f)).takeLast(24)
             val upHistory = (state.speedHistoryUpKbps + (telemetry.uploadBytesPerSec / 1024f)).takeLast(24)
+            val currentTemp = telemetry.cpuTempCelsius ?: telemetry.batteryHealth.temperatureCelsius
+            val tempHist = if (currentTemp > 0f) (state.tempHistoryCelsius + currentTemp).takeLast(24) else state.tempHistoryCelsius
             val validSelection = state.selectedPackages.intersect(scannedApps.map { it.packageName }.toSet())
+            val refreshedInspected = state.inspectedApp?.let { old ->
+                scannedApps.firstOrNull { it.packageName == old.packageName }
+            }
             state.copy(
                 isInitialLoading = false,
                 isRefreshing = false,
@@ -121,8 +134,10 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
                 allApps = scannedApps,
                 visibleApps = filtered,
                 selectedPackages = validSelection,
+                inspectedApp = refreshedInspected,
                 speedHistoryDownKbps = downHistory,
                 speedHistoryUpKbps = upHistory,
+                tempHistoryCelsius = tempHist,
             )
         }
     }
@@ -132,6 +147,36 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
             val specs = repository.readDeviceSpecs(_uiState.value.settings.rootEnabled)
             _uiState.update { it.copy(deviceSpecs = specs) }
         }
+    }
+
+    fun runLatencyTest() {
+        if (_uiState.value.isTestingPing) return
+        _uiState.update { it.copy(isTestingPing = true) }
+        viewModelScope.launch {
+            val latency = withContext(Dispatchers.IO) { repository.measureNetworkLatencyMs() }
+            _uiState.update { state ->
+                state.copy(
+                    isTestingPing = false,
+                    telemetry = state.telemetry.copy(pingLatencyMs = latency),
+                )
+            }
+            _effects.tryEmit(
+                UiEffect.ShowMessage(
+                    if (latency != null) "Network ping: ${latency} ms (1.1.1.1)" else "Ping check failed — device offline or blocked",
+                ),
+            )
+        }
+    }
+
+    fun shareDiagnosticReport() {
+        val state = _uiState.value
+        val report = repository.buildDiagnosticReportText(
+            telemetry = state.telemetry,
+            specs = state.deviceSpecs,
+            apps = state.allApps,
+            useFahrenheit = state.settings.useFahrenheit,
+        )
+        _effects.tryEmit(UiEffect.ShareText(report))
     }
 
     fun getAppIcon(packageName: String): ImageBitmap? = repository.iconCache.getIcon(packageName)
@@ -147,7 +192,7 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { state ->
             state.copy(
                 searchQuery = query,
-                visibleApps = applyFilterAndSort(state.allApps, query, state.sortMode),
+                visibleApps = applyFilterAndSort(state.allApps, query, state.sortMode, state.sortAscending),
             )
         }
     }
@@ -156,9 +201,48 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { state ->
             state.copy(
                 sortMode = mode,
-                visibleApps = applyFilterAndSort(state.allApps, state.searchQuery, mode),
+                visibleApps = applyFilterAndSort(state.allApps, state.searchQuery, mode, state.sortAscending),
             )
         }
+    }
+
+    fun toggleSortDirection() {
+        _uiState.update { state ->
+            val nextAsc = !state.sortAscending
+            state.copy(
+                sortAscending = nextAsc,
+                visibleApps = applyFilterAndSort(state.allApps, state.searchQuery, state.sortMode, nextAsc),
+            )
+        }
+    }
+
+    fun inspectApp(app: AppMetricEntry?) {
+        _uiState.update { it.copy(inspectedApp = app) }
+    }
+
+    fun launchApp(packageName: String) {
+        _effects.tryEmit(UiEffect.LaunchApp(packageName))
+    }
+
+    fun openAppInfoSettings(packageName: String) {
+        _effects.tryEmit(UiEffect.OpenAppSettings(packageName))
+    }
+
+    fun toggleProtectedPackage(packageName: String) {
+        val currentlyProtected = _uiState.value.settings.protectedPackages.contains(packageName)
+        updateSettings { settings ->
+            val updated = if (currentlyProtected) {
+                settings.protectedPackages - packageName
+            } else {
+                settings.protectedPackages + packageName
+            }
+            settings.copy(protectedPackages = updated)
+        }
+        _effects.tryEmit(
+            UiEffect.ShowMessage(
+                if (currentlyProtected) "Removed protection for $packageName" else "Pinned & protected $packageName from RAM Boost",
+            ),
+        )
     }
 
     fun toggleMultiSelectMode(enabled: Boolean? = null) {
@@ -211,6 +295,34 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
 
     fun requestSingleKill(app: AppMetricEntry) {
         _uiState.update { it.copy(confirmDialog = ConfirmDialogState.SingleKill(app)) }
+    }
+
+    fun requestSingleUninstall(app: AppMetricEntry) {
+        _uiState.update {
+            it.copy(
+                inspectedApp = null,
+                confirmDialog = ConfirmDialogState.TripleUninstall(apps = listOf(app), step = 1),
+            )
+        }
+    }
+
+    fun requestQuickRamBoost() {
+        val state = _uiState.value
+        val protected = state.settings.protectedPackages
+        val killable = state.allApps.filter {
+            it.isBackgroundInactive &&
+                it.packageName != getApplication<Application>().packageName &&
+                !protected.contains(it.packageName)
+        }
+        val reclaimBytes = killable.sumOf { it.ramBytes }
+        _uiState.update {
+            it.copy(
+                confirmDialog = ConfirmDialogState.QuickRamBoost(
+                    killableCount = killable.size,
+                    reclaimableBytes = reclaimBytes,
+                ),
+            )
+        }
     }
 
     fun requestBatchAction(action: BatchActionType) {
@@ -267,6 +379,21 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
                         repository.killBackgroundApp(dialog.app.packageName, useRoot)
                     }
                     handleOutcome(outcome)
+                }
+
+                is ConfirmDialogState.QuickRamBoost -> {
+                    val state = _uiState.value
+                    val killablePkgs = state.allApps
+                        .filter { it.isBackgroundInactive || it.ramBytes > 0L }
+                        .map { it.packageName }
+                    val msg = withContext(Dispatchers.IO) {
+                        repository.performQuickRamBoost(
+                            killablePackages = killablePkgs,
+                            protectedPackages = state.settings.protectedPackages,
+                            useRoot = useRoot,
+                        )
+                    }
+                    _effects.tryEmit(UiEffect.ShowMessage(msg))
                 }
 
                 is ConfirmDialogState.BatchConfirm -> {
@@ -348,6 +475,14 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
         updateSettings { it.copy(themeMode = mode) }
     }
 
+    fun updateStylePreset(preset: AppStylePreset) {
+        updateSettings { it.copy(stylePreset = preset) }
+    }
+
+    fun updateCompactMode(compact: Boolean) {
+        updateSettings { it.copy(compactMode = compact) }
+    }
+
     fun updateRefreshInterval(ms: Long) {
         updateSettings { it.copy(refreshIntervalMs = ms) }
     }
@@ -397,6 +532,7 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
             apps: List<AppMetricEntry>,
             query: String,
             mode: SortFilterMode,
+            ascending: Boolean = false,
         ): List<AppMetricEntry> {
             val q = query.trim().lowercase()
             val queryFiltered = if (q.isEmpty()) {
@@ -407,9 +543,8 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
 
-            return when (mode) {
+            val base = when (mode) {
                 SortFilterMode.ACTIVE_RAM -> {
-                    // Hide apps that are inactive or using 0 RAM ("if the app is inactive or not using any ram or fully off then dont show")
                     queryFiltered
                         .filter { it.isActive && it.ramBytes > 0L }
                         .sortedWith(
@@ -424,6 +559,11 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
                             compareByDescending<AppMetricEntry> { it.netSpeedBytesPerSec }
                                 .thenByDescending { it.totalDataBytes },
                         )
+                }
+                SortFilterMode.KILLABLE -> {
+                    queryFiltered
+                        .filter { it.isBackgroundInactive && it.ramBytes > 0L }
+                        .sortedByDescending { it.ramBytes }
                 }
                 SortFilterMode.TOP_RAM -> {
                     queryFiltered
@@ -449,6 +589,7 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
                         )
                 }
             }
+            return if (ascending) base.reversed() else base
         }
     }
 }

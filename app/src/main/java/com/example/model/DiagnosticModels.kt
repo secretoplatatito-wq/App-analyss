@@ -12,9 +12,17 @@ enum class ThemeMode {
     DARK,
 }
 
+enum class AppStylePreset(val label: String) {
+    GOOGLE("Google Clean"),
+    CYBER("Cyber Cyan"),
+    EMERALD("Emerald Pulse"),
+    DYNAMIC("Material You"),
+}
+
 enum class SortFilterMode(val label: String) {
     ACTIVE_RAM("Active RAM"),
     INTERNET("Internet"),
+    KILLABLE("Killable"),
     TOP_RAM("Top RAM"),
     CACHE("Cache"),
     STORAGE("Storage"),
@@ -35,6 +43,7 @@ data class AppMetricEntry(
     val isSystemApp: Boolean,
     val isActive: Boolean,
     val isBackgroundInactive: Boolean,
+    val importanceLabel: String = "Active",
     val ramBytes: Long,
     val ramPercent: Float,
     val netRxBytesPerSec: Long,
@@ -45,6 +54,12 @@ data class AppMetricEntry(
     val dataSizeBytes: Long,
     val batterySharePercent: Float,
     val pidList: List<Int> = emptyList(),
+    val versionName: String = "",
+    val versionCode: Long = 0L,
+    val targetSdk: Int = 0,
+    val minSdk: Int = 0,
+    val firstInstallTimeMs: Long = 0L,
+    val lastUpdateTimeMs: Long = 0L,
 ) {
     val netSpeedBytesPerSec: Long
         get() = netRxBytesPerSec + netTxBytesPerSec
@@ -71,6 +86,7 @@ data class BatteryHealthInfo(
     val currentFullCapacityMah: Int? = null,
     val voltageMv: Int = 0,
     val currentMa: Int? = null,
+    val wattageWatts: Float? = null,
     val temperatureCelsius: Float = 0f,
     val isCharging: Boolean = false,
     val pluggedType: String = "Battery",
@@ -88,6 +104,11 @@ data class SystemTelemetry(
     val totalSessionTxBytes: Long = 0L,
     val networkType: String = "Checking...",
     val linkDownstreamKbps: Int = 0,
+    val signalStrengthDbm: Int? = null,
+    val pingLatencyMs: Int? = null,
+    val cpuUsagePercent: Float? = null,
+    val cpuLoadAverage: String = "",
+    val uptimeMs: Long = 0L,
     val cpuTempCelsius: Float? = null,
     val thermalZones: List<ThermalZoneInfo> = emptyList(),
     val batteryHealth: BatteryHealthInfo = BatteryHealthInfo(),
@@ -133,6 +154,7 @@ data class DeviceSpecsInfo(
     val cpuFrequenciesMhz: List<Int> = emptyList(),
     val cpuMaxMhz: Int = 0,
     val cpuGovernor: String = "Unknown",
+    val glEsVersion: String = "3.2",
     val totalRamLabel: String = "",
     val zramSwapLabel: String = "N/A",
     val internalStorageLabel: String = "",
@@ -153,6 +175,7 @@ data class DeviceSpecsInfo(
 sealed interface ConfirmDialogState {
     data class SingleForceStop(val app: AppMetricEntry) : ConfirmDialogState
     data class SingleKill(val app: AppMetricEntry) : ConfirmDialogState
+    data class QuickRamBoost(val killableCount: Int, val reclaimableBytes: Long) : ConfirmDialogState
     data class BatchConfirm(
         val action: BatchActionType,
         val apps: List<AppMetricEntry>,
@@ -167,8 +190,11 @@ sealed interface ConfirmDialogState {
 
 data class DiagnosticSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val stylePreset: AppStylePreset = AppStylePreset.GOOGLE,
+    val compactMode: Boolean = false,
     val refreshIntervalMs: Long = 2000L,
     val useFahrenheit: Boolean = false,
     val rootEnabled: Boolean = true,
     val showSystemApps: Boolean = false,
+    val protectedPackages: Set<String> = emptySet(),
 )

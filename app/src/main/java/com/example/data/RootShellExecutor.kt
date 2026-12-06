@@ -81,9 +81,25 @@ class RootShellExecutor {
         return execRoot("pm uninstall --user 0 $safePkg", timeoutMs = 5000L)
     }
 
+    fun killAllBackgroundProcesses(): RootCommandResult {
+        return execRoot("am kill-all", timeoutMs = 2500L)
+    }
+
+    fun dropKernelCaches(): RootCommandResult {
+        return execRoot("sync && echo 3 > /proc/sys/vm/drop_caches", timeoutMs = 2500L)
+    }
+
+    fun trimAllDeviceCaches(): RootCommandResult {
+        return execRoot("pm trim-caches 10737418240", timeoutMs = 4000L)
+    }
+
     fun readProtectedFile(path: String): String? {
         val res = execRoot("cat $path", timeoutMs = 1200L)
         return if (res.success && res.output.isNotBlank()) res.output else null
+    }
+
+    fun readCpuLoadAverage(): String? {
+        return readProtectedFile("/proc/loadavg")?.split(' ')?.take(3)?.joinToString(" · ")
     }
 
     /**

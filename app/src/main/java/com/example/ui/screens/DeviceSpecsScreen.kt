@@ -29,10 +29,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.DeviceSpecsInfo
+import com.example.util.Formatters
 
 @Composable
 fun DeviceSpecsScreen(
     specs: DeviceSpecsInfo,
+    uptimeMs: Long,
     isRootAvailable: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -54,6 +56,7 @@ fun DeviceSpecsScreen(
                 SpecRow("ABI Architecture", specs.abis)
                 SpecRow("CPU Cores", "${specs.cpuCores} cores (Max ${specs.cpuMaxMhz} MHz)")
                 SpecRow("CPU Governor", specs.cpuGovernor)
+                SpecRow("OpenGL ES", "v${specs.glEsVersion}")
                 if (specs.cpuFrequenciesMhz.isNotEmpty()) {
                     SpecRow(
                         "Live Core Clocks",
@@ -106,6 +109,7 @@ fun DeviceSpecsScreen(
                 SpecRow("HDR Support", specs.hdrCapabilities)
                 SpecRow("Android Version", "Android ${specs.androidVersion} (API ${specs.apiLevel})")
                 SpecRow("Security Patch", specs.securityPatch)
+                SpecRow("System Uptime", Formatters.formatDuration(uptimeMs))
                 SpecRow("Kernel", specs.kernelVersion)
                 SpecRow("SELinux / Root", "${specs.seLinuxStatus} · ${if (isRootAvailable) "Rooted" else "Non-Root"}")
             }

@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,12 +29,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Shield
@@ -52,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,16 +85,22 @@ fun AppsMonitorScreen(
     apps: List<AppMetricEntry>,
     searchQuery: String,
     sortMode: SortFilterMode,
+    sortAscending: Boolean,
+    compactMode: Boolean,
     useFahrenheit: Boolean,
     isMultiSelectActive: Boolean,
     selectedPackages: Set<String>,
+    protectedPackages: Set<String>,
     getAppIcon: (String) -> ImageBitmap?,
     onSearchQueryChange: (String) -> Unit,
     onSortModeChange: (SortFilterMode) -> Unit,
+    onToggleSortDirection: () -> Unit,
     onToggleMultiSelect: () -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
     onToggleAppSelection: (String) -> Unit,
+    onInspectApp: (AppMetricEntry) -> Unit,
+    onQuickRamBoost: () -> Unit,
     onForceStopApp: (AppMetricEntry) -> Unit,
     onKillApp: (AppMetricEntry) -> Unit,
     onBatchAction: (BatchActionType) -> Unit,
@@ -105,13 +119,14 @@ fun AppsMonitorScreen(
                 .weight(1f)
                 .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 10.dp),
         ) {
-            // Compact System Summary Strip (Free RAM, Storage, Internet Speed, Temp)
+            // Compact System Summary Strip + Quick RAM Boost
             item(key = "telemetry_strip") {
                 CompactTelemetrySummaryCard(
                     telemetry = telemetry,
                     useFahrenheit = useFahrenheit,
+                    onQuickRamBoost = onQuickRamBoost,
                 )
             }
 
@@ -155,7 +170,7 @@ fun AppsMonitorScreen(
                 }
             }
 
-            // Search + Multi-Select Toggle
+            // Search + Multi-Select + Sort Toggle
             item(key = "search_and_controls") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -166,7 +181,7 @@ fun AppsMonitorScreen(
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = onSearchQueryChange,
-                            placeholder = { Text("Search active apps...") },
+                            placeholder = { Text("Search apps or packages...") },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Search,
@@ -218,7 +233,7 @@ fun AppsMonitorScreen(
                         }
                     }
 
-                    // Color Legend Strip (Blue=RAM, Red=Internet, Yellow=Cache)
+                    // Color Legend Strip + Sort Direction Toggle
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -229,11 +244,32 @@ fun AppsMonitorScreen(
                             ColorLegendDot(color = diagColors.internet, label = "Internet")
                             ColorLegendDot(color = diagColors.cache, label = "Cache")
                         }
-                        Text(
-                            text = "${apps.size} active",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "${apps.size} shown",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = onToggleSortDirection,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.testTag("sort_direction_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (sortAscending) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+                                    contentDescription = "Toggle sort direction",
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = if (sortAscending) "Low" else "High",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -322,11 +358,15 @@ fun AppsMonitorScreen(
                     AppProcessRowCard(
                         app = app,
                         iconBitmap = iconBitmap,
+                        compactMode = compactMode,
+                        isProtected = protectedPackages.contains(app.packageName),
                         isMultiSelectActive = isMultiSelectActive,
                         isSelected = selectedPackages.contains(app.packageName),
                         onClick = {
                             if (isMultiSelectActive) {
                                 onToggleAppSelection(app.packageName)
+                            } else {
+                                onInspectApp(app)
                             }
                         },
                         onLongClick = { onToggleAppSelection(app.packageName) },
@@ -389,9 +429,14 @@ fun AppsMonitorScreen(
 private fun CompactTelemetrySummaryCard(
     telemetry: SystemTelemetry,
     useFahrenheit: Boolean,
+    onQuickRamBoost: () -> Unit,
 ) {
     val diagColors = LocalDiagnosticColors.current
-    val ramProgress = (telemetry.usedRamPercent / 100f).coerceIn(0f, 1f)
+    val ramProgress by animateFloatAsState(
+        targetValue = (telemetry.usedRamPercent / 100f).coerceIn(0f, 1f),
+        animationSpec = spring(),
+        label = "ram_progress",
+    )
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -407,7 +452,7 @@ private fun CompactTelemetrySummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = "Free RAM: ${Formatters.formatBytes(telemetry.freeRamBytes)} / ${Formatters.formatBytes(telemetry.totalRamBytes)}",
                         style = MaterialTheme.typography.titleSmall,
@@ -419,26 +464,45 @@ private fun CompactTelemetrySummaryCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Surface(
-                    color = if (telemetry.isRootAvailable) diagColors.healthyContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(20.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Surface(
+                        color = if (telemetry.isRootAvailable) diagColors.healthyContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(20.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = if (telemetry.isRootAvailable) diagColors.healthy else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = if (telemetry.isRootAvailable) "ROOT" else "STD",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    FilledTonalButton(
+                        onClick = onQuickRamBoost,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("quick_ram_boost_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = if (telemetry.isRootAvailable) diagColors.healthy else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = "Quick RAM Boost",
+                            modifier = Modifier.size(16.dp),
                         )
-                        Text(
-                            text = if (telemetry.isRootAvailable) "ROOT" else "STD",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("Boost", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -475,6 +539,11 @@ private fun CompactTelemetrySummaryCard(
                     ),
                     color = diagColors.cache,
                 )
+                MetricMiniPill(
+                    label = "CPU",
+                    value = telemetry.cpuUsagePercent?.let { Formatters.formatPercent(it) } ?: "Active",
+                    color = diagColors.healthy,
+                )
             }
         }
     }
@@ -502,6 +571,8 @@ private fun MetricMiniPill(label: String, value: String, color: Color) {
 private fun AppProcessRowCard(
     app: AppMetricEntry,
     iconBitmap: ImageBitmap?,
+    compactMode: Boolean,
+    isProtected: Boolean,
     isMultiSelectActive: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -530,8 +601,8 @@ private fun AppProcessRowCard(
             .testTag("app_row_${app.packageName}"),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(if (compactMode) 10.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactMode) 5.dp else 8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -546,18 +617,19 @@ private fun AppProcessRowCard(
                     )
                 }
 
+                val iconSize = if (compactMode) 34.dp else 40.dp
                 if (iconBitmap != null) {
                     Image(
                         bitmap = iconBitmap,
                         contentDescription = stringResource(R.string.cd_app_icon),
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(iconSize)
                             .clip(RoundedCornerShape(10.dp)),
                     )
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(iconSize)
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center,
@@ -573,7 +645,7 @@ private fun AppProcessRowCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Text(
                             text = app.appName,
@@ -583,6 +655,14 @@ private fun AppProcessRowCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (isProtected) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "Protected from RAM Boost",
+                                tint = diagColors.healthy,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                         if (app.isUsingInternet) {
                             Box(
                                 modifier = Modifier
@@ -593,7 +673,7 @@ private fun AppProcessRowCard(
                         }
                     }
                     Text(
-                        text = app.packageName,
+                        text = if (compactMode) app.importanceLabel else "${app.importanceLabel} · ${app.packageName}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -669,15 +749,64 @@ private fun AppProcessRowCard(
                 }
             }
 
-            // Blue RAM Proportion Bar (+ optional Red Internet accent)
-            LinearProgressIndicator(
-                progress = { (app.ramPercent / 100f).coerceIn(0.02f, 1f) },
-                color = diagColors.ram,
-                trackColor = diagColors.ramContainer.copy(alpha = 0.4f),
+            // Segmented Multi-Color Bar (Blue=RAM, Red=Internet, Yellow=Cache)
+            if (!compactMode) {
+                SegmentedResourceBar(
+                    ramBytes = app.ramBytes,
+                    netScoreBytes = if (app.isUsingInternet) app.netSpeedBytesPerSec * 120L else (app.totalDataBytes / 20L),
+                    cacheBytes = app.cacheBytes,
+                    ramColor = diagColors.ram,
+                    netColor = diagColors.internet,
+                    cacheColor = diagColors.cache,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentedResourceBar(
+    ramBytes: Long,
+    netScoreBytes: Long,
+    cacheBytes: Long,
+    ramColor: Color,
+    netColor: Color,
+    cacheColor: Color,
+    trackColor: Color,
+) {
+    val total = (ramBytes + netScoreBytes + cacheBytes).coerceAtLeast(1L).toFloat()
+    val ramWeight = (ramBytes / total).coerceAtLeast(0.04f)
+    val netWeight = (netScoreBytes / total).coerceAtLeast(0f)
+    val cacheWeight = (cacheBytes / total).coerceAtLeast(0f)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(5.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(trackColor),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(ramWeight)
+                .fillMaxHeight()
+                .background(ramColor),
+        )
+        if (netWeight > 0.01f) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp)),
+                    .weight(netWeight)
+                    .fillMaxHeight()
+                    .background(netColor),
+            )
+        }
+        if (cacheWeight > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .weight(cacheWeight)
+                    .fillMaxHeight()
+                    .background(cacheColor),
             )
         }
     }

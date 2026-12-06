@@ -49,17 +49,25 @@ class AppAnalysisUnitTest {
     }
 
     @Test
-    fun applyFilterAndSort_hidesInactiveZeroRamAppsInActiveMode() {
+    fun applyFilterAndSort_hidesInactiveZeroRamAppsAndSupportsAscendingAndKillable() {
         val apps = listOf(
-            sampleApp("com.active.heavy", ramMb = 250, isActive = true, netBps = 0),
-            sampleApp("com.inactive.zero", ramMb = 0, isActive = false, netBps = 0),
-            sampleApp("com.active.net", ramMb = 80, isActive = true, netBps = 50_000),
+            sampleApp("com.active.heavy", ramMb = 250, isActive = true, isBgInactive = false, netBps = 0),
+            sampleApp("com.inactive.zero", ramMb = 0, isActive = false, isBgInactive = true, netBps = 0),
+            sampleApp("com.active.net", ramMb = 80, isActive = true, isBgInactive = true, netBps = 50_000),
         )
 
-        val activeOnly = AppAnalysisViewModel.applyFilterAndSort(apps, "", SortFilterMode.ACTIVE_RAM)
+        val activeOnly = AppAnalysisViewModel.applyFilterAndSort(apps, "", SortFilterMode.ACTIVE_RAM, ascending = false)
         assertEquals(2, activeOnly.size)
         assertEquals("com.active.heavy", activeOnly[0].packageName)
         assertEquals("com.active.net", activeOnly[1].packageName)
+
+        val activeAsc = AppAnalysisViewModel.applyFilterAndSort(apps, "", SortFilterMode.ACTIVE_RAM, ascending = true)
+        assertEquals("com.active.net", activeAsc[0].packageName)
+        assertEquals("com.active.heavy", activeAsc[1].packageName)
+
+        val killable = AppAnalysisViewModel.applyFilterAndSort(apps, "", SortFilterMode.KILLABLE)
+        assertEquals(1, killable.size)
+        assertEquals("com.active.net", killable[0].packageName)
 
         val internetOnly = AppAnalysisViewModel.applyFilterAndSort(apps, "", SortFilterMode.INTERNET)
         assertEquals(1, internetOnly.size)
@@ -67,19 +75,21 @@ class AppAnalysisUnitTest {
     }
 
     @Test
-    fun formatters_formatBytesSpeedAndTempCorrectly() {
+    fun formatters_formatBytesSpeedTempAndDurationCorrectly() {
         assertEquals("0 MB", Formatters.formatBytes(0L))
         assertEquals("512 B", Formatters.formatBytes(512L))
         assertEquals("2.00 GB", Formatters.formatBytes(2L * 1024L * 1024L * 1024L))
         assertEquals("1.50 MB/s", Formatters.formatSpeed((1.5 * 1024 * 1024).toLong()))
         assertTrue(Formatters.formatTemperature(36.5f, false).contains("36.5°C"))
         assertTrue(Formatters.formatTemperature(0f, true).contains("32.0°F"))
+        assertEquals("1h 1m", Formatters.formatDuration(3_660_000L))
     }
 
     private fun sampleApp(
         pkg: String,
         ramMb: Long,
         isActive: Boolean,
+        isBgInactive: Boolean,
         netBps: Long,
     ): AppMetricEntry = AppMetricEntry(
         packageName = pkg,
@@ -87,7 +97,7 @@ class AppAnalysisUnitTest {
         uid = 10001,
         isSystemApp = false,
         isActive = isActive,
-        isBackgroundInactive = !isActive,
+        isBackgroundInactive = isBgInactive,
         ramBytes = ramMb * 1024L * 1024L,
         ramPercent = ramMb / 40f,
         netRxBytesPerSec = netBps,

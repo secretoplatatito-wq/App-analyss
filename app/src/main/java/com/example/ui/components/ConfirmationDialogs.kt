@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Memory
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.BatchActionType
 import com.example.model.ConfirmDialogState
+import com.example.util.Formatters
 
 @Composable
 fun DiagnosticConfirmationDialogs(
@@ -104,6 +106,47 @@ fun DiagnosticConfirmationDialogs(
                         modifier = Modifier.testTag("confirm_kill_button"),
                     ) {
                         Text("Kill Process")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel_dialog_button")) {
+                        Text("Cancel")
+                    }
+                },
+            )
+        }
+
+        is ConfirmDialogState.QuickRamBoost -> {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                title = { Text("Quick RAM Boost?") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Reclaim memory from ${dialogState.killableCount} inactive background process(es) (~${Formatters.formatBytes(dialogState.reclaimableBytes)}). Pinned/protected apps will be skipped.",
+                        )
+                        if (isRootAvailable) {
+                            Text(
+                                text = "Root boost enabled: also runs am kill-all & drops kernel page caches.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = onConfirmExecute,
+                        modifier = Modifier.testTag("confirm_ram_boost_button"),
+                    ) {
+                        Text("Boost Now")
                     }
                 },
                 dismissButton = {

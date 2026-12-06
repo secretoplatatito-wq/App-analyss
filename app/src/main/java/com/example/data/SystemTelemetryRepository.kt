@@ -25,6 +25,7 @@ import android.os.Debug
 import android.os.Environment
 import android.os.Process
 import android.os.StatFs
+import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.util.DisplayMetrics
 import android.view.Display
@@ -35,7 +36,10 @@ import com.example.model.CameraSpecInfo
 import com.example.model.DeviceSpecsInfo
 import com.example.model.SystemTelemetry
 import com.example.model.ThermalZoneInfo
+import com.example.util.Formatters
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -59,6 +63,12 @@ class SystemTelemetryRepository(
         val appName: String,
         val uid: Int,
         val isSystemApp: Boolean,
+        val versionName: String,
+        val versionCode: Long,
+        val targetSdk: Int,
+        val minSdk: Int,
+        val firstInstallTimeMs: Long,
+        val lastUpdateTimeMs: Long,
     )
 
     private data class CachedStorageStats(
@@ -80,6 +90,9 @@ class SystemTelemetryRepository(
     private val lastUidTxMap = HashMap<Int, Long>()
     private var lastStorageScanMs = 0L
     private var cachedRootAvailable: Boolean? = null
+    private var lastCpuTotalTime = 0L
+    private var lastCpuIdleTime = 0L
+    private var lastPingLatencyMs: Int? = null
 
     fun checkRootStatus(forceRefresh: Boolean = false): Boolean {
         if (!forceRefresh && cachedRootAvailable != null) {
@@ -139,9 +152,9 @@ class SystemTelemetryRepository(
         lastTotalTx = currentTotalTx
         lastNetSampleTimeMs = nowMs
 
-        val (netType, linkDownKbps) = readNetworkCapabilities()
+        val (netType, linkDownKbps, signalDbm) = readNetworkCapabilities()
 
-        // 4. Battery & Thermal
+        // 4. Battery, Thermal & CPU Telemetry
         val batteryHealth = readBatteryHealth(rootAvailable)
         val thermalZones = readThermalZones(rootAvailable)
         val cpuTemp = thermalZones.firstOrNull {
@@ -150,6 +163,8 @@ class SystemTelemetryRepository(
                 it.name.contains("tsens", ignoreCase = true) ||
                 it.name.contains("ap", ignoreCase = true)
         }?.tempCelsius ?: thermalZones.maxOfOrNull { it.tempCelsius }
+        val cpuUsage = readCpuUsagePercent(rootAvailable)
+        val cpuLoadAvg = readCpuLoadAverage(rootAvailable)
 
         // 5. Discover Apps
         refreshAppMetaCacheIfNeeded(rootAvailable)
@@ -158,6 +173,7 @@ class SystemTelemetryRepository(
         val pidsByPkg = HashMap<String, MutableList<Int>>()
         val amRamKbByPkg = HashMap<String, Long>()
         val backgroundInactivePkgs = HashSet<String>()
+        val importanceByPkg = HashMap<String, Int>()
 
         val runningProcs = activityManager.runningAppProcesses.orEmpty()
         if (runningProcs.isNotEmpty()) {
@@ -177,6 +193,10 @@ class SystemTelemetryRepository(
                     }
                     if (isBg) {
                         backgroundInactivePkgs.add(pkg)
+                    }
+                    val existingImp = importanceByPkg[pkg]
+                    if (existingImp == null || proc.importance < existingImp) {
+                        importanceByPkg[pkg] = proc.importance
                     }
                 }
             }
@@ -263,6 +283,17 @@ class SystemTelemetryRepository(
 
             val batteryShare = batteryShareByUid[meta.uid] ?: 0f
 
+            val impCode = importanceByPkg[meta.packageName]
+            val impLabel = when {
+                impCode == null && ramBytes > 0L -> "Active (Root)"
+                impCode == null -> if (isActive) "Recent" else "Off"
+                impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "Foreground"
+                impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE -> "Service"
+                impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE -> "Visible"
+                impCode >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED -> "Cached"
+                else -> "Background"
+            }
+
             entries.add(
                 AppMetricEntry(
                     packageName = meta.packageName,
@@ -272,6 +303,7 @@ class SystemTelemetryRepository(
                     isActive = isActive,
                     isBackgroundInactive = backgroundInactivePkgs.contains(meta.packageName) ||
                         (ramBytes > 0L && !recentlyUsedPkgs.contains(meta.packageName)),
+                    importanceLabel = impLabel,
                     ramBytes = ramBytes,
                     ramPercent = ramPercent,
                     netRxBytesPerSec = uidRxRate,
@@ -282,6 +314,12 @@ class SystemTelemetryRepository(
                     dataSizeBytes = dataBytes,
                     batterySharePercent = batteryShare,
                     pidList = pids,
+                    versionName = meta.versionName,
+                    versionCode = meta.versionCode,
+                    targetSdk = meta.targetSdk,
+                    minSdk = meta.minSdk,
+                    firstInstallTimeMs = meta.firstInstallTimeMs,
+                    lastUpdateTimeMs = meta.lastUpdateTimeMs,
                 ),
             )
         }
@@ -299,6 +337,11 @@ class SystemTelemetryRepository(
             totalSessionTxBytes = (currentTotalTx - baselineTx).coerceAtLeast(0L),
             networkType = netType,
             linkDownstreamKbps = linkDownKbps,
+            signalStrengthDbm = signalDbm,
+            pingLatencyMs = lastPingLatencyMs,
+            cpuUsagePercent = cpuUsage,
+            cpuLoadAverage = cpuLoadAvg,
+            uptimeMs = SystemClock.elapsedRealtime(),
             cpuTempCelsius = cpuTemp,
             thermalZones = thermalZones,
             batteryHealth = batteryHealth,
@@ -346,14 +389,28 @@ class SystemTelemetryRepository(
             if (appMetaCache.containsKey(pkg)) continue
             try {
                 val appInfo = packageManager.getApplicationInfo(pkg, 0)
+                val pkgInfo = packageManager.getPackageInfo(pkg, 0)
                 val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
                     (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
                 val label = packageManager.getApplicationLabel(appInfo).toString().ifBlank { pkg }
+                val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    pkgInfo.longVersionCode
+                } else {
+                    @Suppress("DEPRECATION")
+                    pkgInfo.versionCode.toLong()
+                }
+                val minSdkVal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo.minSdkVersion else 0
                 appMetaCache[pkg] = CachedAppMeta(
                     packageName = pkg,
                     appName = label,
                     uid = appInfo.uid,
                     isSystemApp = isSystem,
+                    versionName = pkgInfo.versionName.orEmpty(),
+                    versionCode = vCode,
+                    targetSdk = appInfo.targetSdkVersion,
+                    minSdk = minSdkVal,
+                    firstInstallTimeMs = pkgInfo.firstInstallTime,
+                    lastUpdateTimeMs = pkgInfo.lastUpdateTime,
                 )
             } catch (_: Throwable) {
                 // Package inaccessible
@@ -407,11 +464,11 @@ class SystemTelemetryRepository(
         }
     }
 
-    private fun readNetworkCapabilities(): Pair<String, Int> {
+    private fun readNetworkCapabilities(): Triple<String, Int, Int?> {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return "Unknown" to 0
-        val network = cm.activeNetwork ?: return "Offline" to 0
-        val caps = cm.getNetworkCapabilities(network) ?: return "Offline" to 0
+            ?: return Triple("Unknown", 0, null)
+        val network = cm.activeNetwork ?: return Triple("Offline", 0, null)
+        val caps = cm.getNetworkCapabilities(network) ?: return Triple("Offline", 0, null)
         val type = when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
@@ -419,7 +476,66 @@ class SystemTelemetryRepository(
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
             else -> "Connected"
         }
-        return type to caps.linkDownstreamBandwidthKbps.coerceAtLeast(0)
+        val signalDbm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            caps.signalStrength.takeIf { it != Int.MIN_VALUE && it < 0 }
+        } else {
+            null
+        }
+        return Triple(type, caps.linkDownstreamBandwidthKbps.coerceAtLeast(0), signalDbm)
+    }
+
+    fun measureNetworkLatencyMs(): Int? {
+        val latency = try {
+            val start = SystemClock.elapsedRealtime()
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("1.1.1.1", 443), 1200)
+            }
+            (SystemClock.elapsedRealtime() - start).toInt().coerceAtLeast(1)
+        } catch (_: Throwable) {
+            null
+        }
+        lastPingLatencyMs = latency
+        return latency
+    }
+
+    private fun readCpuUsagePercent(rootAvailable: Boolean): Float? {
+        val statLine = try {
+            File("/proc/stat").takeIf { it.canRead() }?.bufferedReader()?.use { it.readLine() }
+        } catch (_: Throwable) {
+            null
+        } ?: if (rootAvailable) {
+            rootExecutor.execRoot("head -n 1 /proc/stat", timeoutMs = 1000L).output
+                .takeIf { it.startsWith("cpu") }
+        } else {
+            null
+        }
+
+        if (statLine.isNullOrBlank()) return null
+        val parts = statLine.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
+        if (parts.size < 4) return null
+
+        val idle = parts[3] + (parts.getOrNull(4) ?: 0L)
+        val total = parts.sum()
+        val diffTotal = total - lastCpuTotalTime
+        val diffIdle = idle - lastCpuIdleTime
+        lastCpuTotalTime = total
+        lastCpuIdleTime = idle
+        if (diffTotal <= 0L || diffTotal == total) return null
+        return (((diffTotal - diffIdle).toFloat() / diffTotal.toFloat()) * 100f).coerceIn(0f, 100f)
+    }
+
+    private fun readCpuLoadAverage(rootAvailable: Boolean): String {
+        try {
+            val f = File("/proc/loadavg")
+            if (f.canRead()) {
+                return f.readText().trim().split(' ').take(3).joinToString(" · ")
+            }
+        } catch (_: Throwable) {
+        }
+        if (rootAvailable) {
+            return rootExecutor.readCpuLoadAverage().orEmpty()
+        }
+        return ""
     }
 
     private fun readBatteryHealth(rootAvailable: Boolean): BatteryHealthInfo {
@@ -492,6 +608,12 @@ class SystemTelemetryRepository(
             null
         }
 
+        val wattage = if (currentMa != null && voltageMv > 0) {
+            (voltageMv / 1000f) * (kotlin.math.abs(currentMa) / 1000f)
+        } else {
+            null
+        }
+
         return BatteryHealthInfo(
             levelPercent = pct,
             statusLabel = statusLabel,
@@ -502,6 +624,7 @@ class SystemTelemetryRepository(
             currentFullCapacityMah = currentFullMah,
             voltageMv = voltageMv,
             currentMa = currentMa,
+            wattageWatts = wattage,
             temperatureCelsius = tempC,
             isCharging = statusInt == BatteryManager.BATTERY_STATUS_CHARGING || statusInt == BatteryManager.BATTERY_STATUS_FULL,
             pluggedType = pluggedType,
@@ -686,9 +809,10 @@ class SystemTelemetryRepository(
             cpuFrequenciesMhz = cpuFreqs,
             cpuMaxMhz = maxFreqKhz / 1000,
             cpuGovernor = governor,
-            totalRamLabel = com.example.util.Formatters.formatBytes(memInfo.totalMem),
+            glEsVersion = activityManager.deviceConfigurationInfo?.glEsVersion ?: "3.2",
+            totalRamLabel = Formatters.formatBytes(memInfo.totalMem),
             zramSwapLabel = zramLabel,
-            internalStorageLabel = "${com.example.util.Formatters.formatBytes(statFs.availableBytes)} free / ${com.example.util.Formatters.formatBytes(statFs.totalBytes)}",
+            internalStorageLabel = "${Formatters.formatBytes(statFs.availableBytes)} free / ${Formatters.formatBytes(statFs.totalBytes)}",
             displayResolution = "$widthPx × $heightPx px",
             displayDpi = "$dpi dpi",
             refreshRateHz = refreshRate,
@@ -853,5 +977,64 @@ class SystemTelemetryRepository(
             }
         }
         return MaintenanceOutcome.OpenUninstallIntent(packageName)
+    }
+
+    fun performQuickRamBoost(
+        killablePackages: List<String>,
+        protectedPackages: Set<String>,
+        useRoot: Boolean,
+    ): String {
+        val beforeMem = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(beforeMem)
+        val targets = killablePackages.filter { it != context.packageName && !protectedPackages.contains(it) }
+        var killedCount = 0
+
+        targets.forEach { pkg ->
+            try {
+                activityManager.killBackgroundProcesses(pkg)
+                killedCount++
+            } catch (_: Throwable) {
+            }
+        }
+
+        val rootAvailable = useRoot && checkRootStatus()
+        if (rootAvailable) {
+            rootExecutor.killAllBackgroundProcesses()
+            rootExecutor.dropKernelCaches()
+        }
+
+        val afterMem = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(afterMem)
+        val freedBytes = (afterMem.availMem - beforeMem.availMem).coerceAtLeast(0L)
+        return if (freedBytes > 0L) {
+            "RAM Boost complete: freed ${Formatters.formatBytes(freedBytes)} across $killedCount app(s)"
+        } else {
+            "RAM Boost sent kill signal to $killedCount background app(s)"
+        }
+    }
+
+    fun buildDiagnosticReportText(
+        telemetry: SystemTelemetry,
+        specs: DeviceSpecsInfo,
+        apps: List<AppMetricEntry>,
+        useFahrenheit: Boolean,
+    ): String {
+        val topRamApps = apps.sortedByDescending { it.ramBytes }.take(5)
+        return buildString {
+            appendLine("=== App Analysis Diagnostic Report ===")
+            appendLine("Device: ${specs.deviceName} (Android ${specs.androidVersion} / API ${specs.apiLevel})")
+            appendLine("SoC: ${specs.socManufacturer} ${specs.socModel} (${specs.cpuCores} cores, max ${specs.cpuMaxMhz} MHz)")
+            appendLine("RAM: ${Formatters.formatBytes(telemetry.freeRamBytes)} free / ${Formatters.formatBytes(telemetry.totalRamBytes)} (${Formatters.formatPercent(telemetry.usedRamPercent)} used)")
+            appendLine("Storage: ${Formatters.formatBytes(telemetry.freeStorageBytes)} free / ${Formatters.formatBytes(telemetry.totalStorageBytes)}")
+            appendLine("Battery: ${telemetry.batteryHealth.levelPercent}% · Health ${telemetry.batteryHealth.healthPercent?.let { "$it%" } ?: telemetry.batteryHealth.healthLabel} · Cycles: ${telemetry.batteryHealth.cycleCount ?: "N/A"}")
+            appendLine("Temperature: ${Formatters.formatTemperature(telemetry.cpuTempCelsius ?: telemetry.batteryHealth.temperatureCelsius, useFahrenheit)}")
+            appendLine("Network: ${telemetry.networkType} · Down ${Formatters.formatSpeed(telemetry.downloadBytesPerSec)} · Up ${Formatters.formatSpeed(telemetry.uploadBytesPerSec)}")
+            appendLine("Root: ${if (telemetry.isRootAvailable) "Active (uid=0)" else "Standard"} · App Footprint: ${String.format(Locale.US, "%.1f MB", telemetry.appFootprintMb)}")
+            appendLine()
+            appendLine("Top RAM Consumers:")
+            topRamApps.forEachIndexed { i, app ->
+                appendLine("${i + 1}. ${app.appName} (${app.packageName}) - ${Formatters.formatBytes(app.ramBytes)} (${Formatters.formatPercent(app.ramPercent)})")
+            }
+        }
     }
 }

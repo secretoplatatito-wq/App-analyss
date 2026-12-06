@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,8 +15,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.AppStylePreset
 import com.example.model.DiagnosticSettings
 import com.example.model.ThemeMode
 import com.example.ui.theme.LocalDiagnosticColors
@@ -48,6 +52,8 @@ fun SettingsSheet(
     appFootprintMb: Float,
     onDismiss: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onStylePresetChange: (AppStylePreset) -> Unit,
+    onCompactModeChange: (Boolean) -> Unit,
     onRefreshIntervalChange: (Long) -> Unit,
     onUseFahrenheitChange: (Boolean) -> Unit,
     onRootEnabledChange: (Boolean) -> Unit,
@@ -103,7 +109,7 @@ fun SettingsSheet(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Appearance",
+                        text = "Dark Mode",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
                     )
@@ -131,6 +137,40 @@ fun SettingsSheet(
                 }
             }
 
+            // Style Accent Presets
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Visual Style Preset",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AppStylePreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = settings.stylePreset == preset,
+                            onClick = { onStylePresetChange(preset) },
+                            label = { Text(preset.label) },
+                            modifier = Modifier.testTag("style_preset_${preset.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
+
             HorizontalDivider()
 
             // Refresh Rate
@@ -150,7 +190,7 @@ fun SettingsSheet(
                             ),
                             selected = settings.refreshIntervalMs == ms,
                             onClick = { onRefreshIntervalChange(ms) },
-                            modifier = Modifier.testTag("interval_${label}"),
+                            modifier = Modifier.testTag("interval_$label"),
                         ) {
                             Text(label)
                         }
@@ -161,6 +201,14 @@ fun SettingsSheet(
             HorizontalDivider()
 
             // Toggles
+            SettingsSwitchRow(
+                title = "Compact List Density",
+                subtitle = "Show tighter rows to view more apps on screen",
+                checked = settings.compactMode,
+                onCheckedChange = onCompactModeChange,
+                testTag = "compact_mode_toggle",
+            )
+
             SettingsSwitchRow(
                 title = "Fahrenheit Temperature (°F)",
                 subtitle = "Switch thermal and battery temperature units",

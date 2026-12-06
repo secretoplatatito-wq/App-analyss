@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +58,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.NavTab
 import com.example.model.ThemeMode
 import com.example.ui.components.DiagnosticConfirmationDialogs
+import com.example.ui.screens.AppDetailSheet
 import com.example.ui.screens.AppsMonitorScreen
 import com.example.ui.screens.DeviceSpecsScreen
 import com.example.ui.screens.DiagnosticsDashboardScreen
@@ -115,6 +117,27 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                     }
                     runCatching { context.startActivity(intent) }
                 }
+                is UiEffect.LaunchApp -> {
+                    val launchIntent = context.packageManager.getLaunchIntentForPackage(effect.packageName)?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (launchIntent != null) {
+                        runCatching { context.startActivity(launchIntent) }
+                    } else {
+                        snackbarHostState.showSnackbar("No launcher activity for ${effect.packageName}")
+                    }
+                }
+                is UiEffect.ShareText -> {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "App Analysis Diagnostic Report")
+                        putExtra(Intent.EXTRA_TEXT, effect.reportText)
+                    }
+                    val chooser = Intent.createChooser(shareIntent, "Share Diagnostic Report").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    runCatching { context.startActivity(chooser) }
+                }
             }
         }
     }
@@ -129,7 +152,10 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
         ThemeMode.DARK -> true
     }
 
-    AppAnalysisTheme(darkTheme = isDark) {
+    AppAnalysisTheme(
+        darkTheme = isDark,
+        stylePreset = state.settings.stylePreset,
+    ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 600.dp
 
@@ -152,6 +178,15 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                             containerColor = MaterialTheme.colorScheme.surface,
                         ),
                         actions = {
+                            IconButton(
+                                onClick = { viewModel.shareDiagnosticReport() },
+                                modifier = Modifier.testTag("share_report_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Export diagnostic report",
+                                )
+                            }
                             IconButton(
                                 onClick = { viewModel.refreshNow() },
                                 modifier = Modifier.testTag("refresh_scan_button"),
@@ -216,16 +251,22 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                             apps = state.visibleApps,
                             searchQuery = state.searchQuery,
                             sortMode = state.sortMode,
+                            sortAscending = state.sortAscending,
+                            compactMode = state.settings.compactMode,
                             useFahrenheit = state.settings.useFahrenheit,
                             isMultiSelectActive = state.isMultiSelectActive,
                             selectedPackages = state.selectedPackages,
+                            protectedPackages = state.settings.protectedPackages,
                             getAppIcon = { viewModel.getAppIcon(it) },
                             onSearchQueryChange = viewModel::updateSearchQuery,
                             onSortModeChange = viewModel::updateSortMode,
+                            onToggleSortDirection = viewModel::toggleSortDirection,
                             onToggleMultiSelect = { viewModel.toggleMultiSelectMode() },
                             onSelectAll = viewModel::selectAllVisible,
                             onClearSelection = viewModel::clearSelection,
                             onToggleAppSelection = viewModel::toggleAppSelection,
+                            onInspectApp = viewModel::inspectApp,
+                            onQuickRamBoost = viewModel::requestQuickRamBoost,
                             onForceStopApp = viewModel::requestSingleForceStop,
                             onKillApp = viewModel::requestSingleKill,
                             onBatchAction = viewModel::requestBatchAction,
@@ -243,17 +284,37 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                             allApps = state.allApps,
                             speedHistoryDownKbps = state.speedHistoryDownKbps,
                             speedHistoryUpKbps = state.speedHistoryUpKbps,
+                            tempHistoryCelsius = state.tempHistoryCelsius,
+                            isTestingPing = state.isTestingPing,
                             useFahrenheit = state.settings.useFahrenheit,
+                            onRunLatencyTest = viewModel::runLatencyTest,
+                            onExportReport = viewModel::shareDiagnosticReport,
                             modifier = Modifier.weight(1f),
                         )
 
                         NavTab.SPECS -> DeviceSpecsScreen(
                             specs = state.deviceSpecs,
+                            uptimeMs = state.telemetry.uptimeMs,
                             isRootAvailable = state.telemetry.isRootAvailable,
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
+            }
+
+            state.inspectedApp?.let { app ->
+                AppDetailSheet(
+                    app = app,
+                    iconBitmap = viewModel.getAppIcon(app.packageName),
+                    isProtected = state.settings.protectedPackages.contains(app.packageName),
+                    onDismiss = { viewModel.inspectApp(null) },
+                    onToggleProtect = { viewModel.toggleProtectedPackage(app.packageName) },
+                    onLaunchApp = { viewModel.launchApp(app.packageName) },
+                    onOpenAppInfo = { viewModel.openAppInfoSettings(app.packageName) },
+                    onKill = { viewModel.requestSingleKill(app) },
+                    onForceStop = { viewModel.requestSingleForceStop(app) },
+                    onUninstall = { viewModel.requestSingleUninstall(app) },
+                )
             }
 
             if (state.showSettingsSheet) {
@@ -263,6 +324,8 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                     appFootprintMb = state.telemetry.appFootprintMb,
                     onDismiss = { viewModel.setSettingsVisible(false) },
                     onThemeModeChange = viewModel::updateThemeMode,
+                    onStylePresetChange = viewModel::updateStylePreset,
+                    onCompactModeChange = viewModel::updateCompactMode,
                     onRefreshIntervalChange = viewModel::updateRefreshInterval,
                     onUseFahrenheitChange = viewModel::updateUseFahrenheit,
                     onRootEnabledChange = viewModel::updateRootEnabled,
