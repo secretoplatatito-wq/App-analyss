@@ -26,13 +26,11 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,19 +38,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.AppDesignMode
 import com.example.model.AppMetricEntry
+import com.example.ui.glass.GlasmioMotionBottomSheet
+import com.example.ui.glass.LiquidButton
 import com.example.ui.theme.AdaptiveDiagnosticCard
 import com.example.ui.theme.LocalAppDesignMode
 import com.example.ui.theme.LocalDiagnosticColors
+import com.example.ui.theme.LocalGlassAmbientBackdrop
+import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.LocalTelemetryMonoFont
 import com.example.util.Formatters
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppDetailSheet(
     app: AppMetricEntry,
@@ -69,9 +71,13 @@ fun AppDetailSheet(
     BackHandler(onBack = onDismiss)
     val diagColors = LocalDiagnosticColors.current
     val designMode = LocalAppDesignMode.current
+    val reduceMotion = LocalReduceMotion.current
+    val backdrop = LocalGlassAmbientBackdrop.current
 
-    ModalBottomSheet(
+    GlasmioMotionBottomSheet(
         onDismissRequest = onDismiss,
+        designMode = designMode,
+        reduceMotion = reduceMotion,
         modifier = Modifier.testTag("app_detail_sheet"),
     ) {
         Column(
@@ -80,7 +86,7 @@ fun AppDetailSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Header
             Row(
@@ -88,7 +94,13 @@ fun AppDetailSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val iconShape = RoundedCornerShape(if (designMode == AppDesignMode.MAXIMALIST) 16.dp else 14.dp)
+                val iconShape = RoundedCornerShape(
+                    when (designMode) {
+                        AppDesignMode.LIQUID_GLASS -> 18.dp
+                        AppDesignMode.EXPRESSIVE -> 20.dp
+                        AppDesignMode.LEGACY -> 12.dp
+                    },
+                )
                 if (iconBitmap != null) {
                     Image(
                         bitmap = iconBitmap,
@@ -174,7 +186,7 @@ fun AppDetailSheet(
                 maximalistRadius = 20.dp,
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
@@ -204,7 +216,7 @@ fun AppDetailSheet(
                 maximalistRadius = 20.dp,
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
@@ -221,7 +233,6 @@ fun AppDetailSheet(
 
             HorizontalDivider()
 
-            // Quick Actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -248,25 +259,46 @@ fun AppDetailSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilledTonalButton(
-                    onClick = onKill,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Kill RAM")
-                }
-                FilledTonalButton(
-                    onClick = onForceStop,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = diagColors.internetContainer,
-                        contentColor = diagColors.internet,
-                    ),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Force Stop")
+                if (designMode == AppDesignMode.LIQUID_GLASS && backdrop != null) {
+                    LiquidButton(
+                        onClick = onKill,
+                        backdrop = backdrop,
+                        surfaceColor = diagColors.ram,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.Memory, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text("Kill RAM", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                    LiquidButton(
+                        onClick = onForceStop,
+                        backdrop = backdrop,
+                        surfaceColor = diagColors.internet,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text("Force Stop", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onKill,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Kill RAM")
+                    }
+                    FilledTonalButton(
+                        onClick = onForceStop,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = diagColors.internetContainer,
+                            contentColor = diagColors.internet,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Force Stop")
+                    }
                 }
             }
 
@@ -291,7 +323,7 @@ fun AppDetailSheet(
 private fun DetailMetricRow(
     label: String,
     value: String,
-    valueColor: androidx.compose.ui.graphics.Color,
+    valueColor: Color,
 ) {
     val designMode = LocalAppDesignMode.current
     val monoFont = LocalTelemetryMonoFont.current

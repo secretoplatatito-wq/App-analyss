@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome lens chassis silhouette + handle -->
+    <path
+        android:pathData="M54,28 C68.4,28 78,37.6 78,52 C78,56.1 76.9,59.8 75.0,63.0 L78.8,66.8 C80.5,68.5 80.5,71.3 78.8,73.0 C77.1,74.7 74.3,74.7 72.6,73.0 L68.8,69.2 C64.6,73.5 59.7,76.0 54,76.0 C39.6,76.0 30,66.4 30,52 C30,37.6 39.6,28 54,28 Z M54,35.5 C44.9,35.5 37.5,42.9 37.5,52 C37.5,61.1 44.9,68.5 54,68.5 C63.1,68.5 70.5,61.1 70.5,52 C70.5,42.9 63.1,35.5 54,35.5 Z"
+        android:fillColor="#FF000000" />
+
+    <!-- Gauge ticks -->
+    <path
+        android:pathData="M42.5,58.6 L44.4,57.5 M41.2,48.7 L43.4,49.3 M47.5,40.9 L48.6,42.9 M54.0,39.1 L54.0,41.3 M60.5,40.9 L59.4,42.9 M66.8,48.7 L64.6,49.3 M65.5,58.6 L63.6,57.5"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeColor="#FF000000" />
+
+    <!-- Central hub & dial needle -->
+    <path
+        android:pathData="M52.3,53.7 L64.2,42.6 C64.9,41.9 65.8,42.8 65.1,43.5 L55.4,55.2 Z M54,48.2 C56.1,48.2 57.8,49.9 57.8,52 C57.8,54.1 56.1,55.8 54,55.8 C51.9,55.8 50.2,54.1 50.2,52 C50.2,49.9 51.9,48.2 54,48.2 Z"
+        android:fillColor="#FF000000" />
+</vector>

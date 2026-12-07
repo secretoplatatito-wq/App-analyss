@@ -10,17 +10,17 @@ enum class AppDesignMode(
     val title: String,
     val subtitle: String,
 ) {
-    MAXIMALIST(
-        title = "Maximalist",
-        subtitle = "Liquid Glass surfaces, M3 Expressive shapes & rich motion",
+    LIQUID_GLASS(
+        title = "Liquid Glass",
+        subtitle = "Real-time backdrop refraction, blur & 3D gyro depth",
     ),
-    MINIMALIST(
-        title = "Minimalist",
-        subtitle = "Ultra-clean flat layout, crisp hierarchy & low visual noise",
+    EXPRESSIVE(
+        title = "M3 Expressive",
+        subtitle = "Material You color, shape morphing & spring physics",
     ),
     LEGACY(
-        title = "Legacy Mode",
-        subtitle = "Original App Analysis appearance with all live updates",
+        title = "Legacy",
+        subtitle = "Flat classic Material 3, zero shaders & lowest RAM (<30 MB)",
     ),
 }
 
@@ -31,6 +31,7 @@ enum class ThemeMode {
 }
 
 enum class AppStylePreset(val label: String) {
+    SIGNAL_RED("Signal Red (60/30/10)"),
     EXPRESSIVE_VIOLET("Expressive Violet"),
     GOOGLE("Google Clean"),
     CYBER("Cyber Cyan"),
@@ -213,9 +214,9 @@ sealed interface ConfirmDialogState {
 }
 
 data class DiagnosticSettings(
-    val designMode: AppDesignMode = AppDesignMode.MAXIMALIST,
+    val designMode: AppDesignMode = AppDesignMode.LIQUID_GLASS,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val stylePreset: AppStylePreset = AppStylePreset.EXPRESSIVE_VIOLET,
+    val stylePreset: AppStylePreset = AppStylePreset.SIGNAL_RED,
     val compactMode: Boolean = false,
     val refreshIntervalMs: Long = 2000L,
     val useFahrenheit: Boolean = false,
@@ -224,4 +225,9 @@ data class DiagnosticSettings(
     val overlayHudEnabled: Boolean = false,
     val liveNotificationEnabled: Boolean = false,
     val protectedPackages: Set<String> = emptySet(),
+    val gyro3DEnabled: Boolean = true,
+    val reduceMotion: Boolean = false,
+    val useDynamicColor: Boolean = false,
+    val adaptiveQualityEnabled: Boolean = true,
+    val hasSeenIntro: Boolean = false,
 )

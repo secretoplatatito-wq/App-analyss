@@ -58,6 +58,9 @@ data class MainUiState(
     val inspectedApp: AppMetricEntry? = null,
     val confirmDialog: ConfirmDialogState? = null,
     val showSettingsSheet: Boolean = false,
+    val showAboutSheet: Boolean = false,
+    val showIntroOverlay: Boolean = false,
+    val fpsStepDown: Boolean = false,
     val settings: DiagnosticSettings = DiagnosticSettings(),
     val deviceSpecs: DeviceSpecsInfo = DeviceSpecsInfo(),
     val speedHistoryDownKbps: List<Float> = emptyList(),
@@ -69,8 +72,13 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
     private val repository = SystemTelemetryRepository(application.applicationContext)
     private val settingsStore = SettingsStore(application.applicationContext)
 
+    private val initialSettings = settingsStore.loadInitialBlocking()
+
     private val _uiState = MutableStateFlow(
-        MainUiState(settings = settingsStore.loadInitialBlocking()),
+        MainUiState(
+            settings = initialSettings,
+            showIntroOverlay = !initialSettings.hasSeenIntro,
+        ),
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
@@ -130,6 +138,12 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
             val refreshedInspected = state.inspectedApp?.let { old ->
                 scannedApps.firstOrNull { it.packageName == old.packageName }
             }
+            val nextStepDown = when {
+                !state.settings.adaptiveQualityEnabled -> false
+                telemetry.currentFps in 1..41 -> true
+                telemetry.currentFps >= 52 -> false
+                else -> state.fpsStepDown
+            }
             state.copy(
                 isInitialLoading = false,
                 isRefreshing = false,
@@ -141,6 +155,7 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
                 speedHistoryDownKbps = downHistory,
                 speedHistoryUpKbps = upHistory,
                 tempHistoryCelsius = tempHist,
+                fpsStepDown = nextStepDown,
             )
         }
     }
@@ -468,10 +483,25 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    // --- Settings ---
+    // --- Settings, Intro, About, Motion ---
 
     fun setSettingsVisible(visible: Boolean) {
         _uiState.update { it.copy(showSettingsSheet = visible) }
+    }
+
+    fun setAboutVisible(visible: Boolean) {
+        _uiState.update { it.copy(showAboutSheet = visible) }
+    }
+
+    fun dismissIntro() {
+        _uiState.update { it.copy(showIntroOverlay = false) }
+        if (!_uiState.value.settings.hasSeenIntro) {
+            updateSettings { it.copy(hasSeenIntro = true) }
+        }
+    }
+
+    fun replayIntro() {
+        _uiState.update { it.copy(showSettingsSheet = false, showIntroOverlay = true) }
     }
 
     fun updateDesignMode(mode: AppDesignMode) {
@@ -499,6 +529,25 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
             val next = it.copy(useFahrenheit = useFahrenheit)
             syncOverlayService(next)
             next
+        }
+    }
+
+    fun updateGyro3DEnabled(enabled: Boolean) {
+        updateSettings { it.copy(gyro3DEnabled = enabled) }
+    }
+
+    fun updateReduceMotion(enabled: Boolean) {
+        updateSettings { it.copy(reduceMotion = enabled) }
+    }
+
+    fun updateUseDynamicColor(enabled: Boolean) {
+        updateSettings { it.copy(useDynamicColor = enabled) }
+    }
+
+    fun updateAdaptiveQualityEnabled(enabled: Boolean) {
+        updateSettings { it.copy(adaptiveQualityEnabled = enabled) }
+        if (!enabled) {
+            _uiState.update { it.copy(fpsStepDown = false) }
         }
     }
 

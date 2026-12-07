@@ -29,6 +29,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.AppDesignMode
 import com.example.model.DeviceSpecsInfo
+import com.example.ui.motion.GyroDepthLayer
+import com.example.ui.motion.LocalGyroTilt
+import com.example.ui.motion.gyro3dLayer
 import com.example.ui.theme.AdaptiveDiagnosticCard
 import com.example.ui.theme.LocalAppDesignMode
 import com.example.ui.theme.LocalTelemetryMonoFont
@@ -43,25 +46,23 @@ fun DeviceSpecsScreen(
     bottomBarExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
-    val designMode = LocalAppDesignMode.current
-    val isMinimalist = designMode == AppDesignMode.MINIMALIST
-
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("device_specs_list"),
         contentPadding = PaddingValues(
-            start = if (isMinimalist) 0.dp else 16.dp,
-            end = if (isMinimalist) 0.dp else 16.dp,
+            start = 16.dp,
+            end = 16.dp,
             top = 12.dp + topBarExtraPadding,
             bottom = 16.dp + bottomBarExtraPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy(if (isMinimalist) 0.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "soc_cpu") {
             SpecSectionCard(
                 icon = Icons.Rounded.Memory,
                 title = "Chipset & CPU",
+                isHero = true,
             ) {
                 SpecRow("Device", specs.deviceName)
                 SpecRow("SoC / Platform", "${specs.socManufacturer} ${specs.socModel}".trim())
@@ -155,11 +156,20 @@ fun DeviceSpecsScreen(
 private fun SpecSectionCard(
     icon: ImageVector,
     title: String,
+    isHero: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val designMode = LocalAppDesignMode.current
+    val cardModifier = if (isHero && designMode == AppDesignMode.LIQUID_GLASS) {
+        Modifier.gyro3dLayer(tilt = LocalGyroTilt.current, depthLayer = GyroDepthLayer.MID)
+    } else {
+        Modifier
+    }
+
     AdaptiveDiagnosticCard(
         legacyShape = RoundedCornerShape(16.dp),
         maximalistRadius = 22.dp,
+        modifier = cardModifier,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

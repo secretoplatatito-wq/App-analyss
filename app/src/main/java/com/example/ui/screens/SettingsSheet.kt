@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,23 +26,23 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -64,8 +65,18 @@ import com.example.model.AppDesignMode
 import com.example.model.AppStylePreset
 import com.example.model.DiagnosticSettings
 import com.example.model.ThemeMode
+import com.example.ui.glass.GlasmioMotionBottomSheet
+import com.example.ui.glass.LiquidButton
+import com.example.ui.glass.LiquidSlider
+import com.example.ui.glass.LiquidToggle
+import com.example.ui.glass.LocalGlassQualityTier
+import com.example.ui.theme.LocalAppDesignMode
 import com.example.ui.theme.LocalDiagnosticColors
+import com.example.ui.theme.LocalGlassAmbientBackdrop
+import com.example.ui.theme.LocalReduceMotion
+import com.example.ui.theme.LocalTelemetryMonoFont
 import java.util.Locale
+import kotlin.math.roundToLong
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,15 +98,28 @@ fun SettingsSheet(
     onLiveNotificationChange: (Boolean) -> Unit,
     onRootEnabledChange: (Boolean) -> Unit,
     onShowSystemAppsChange: (Boolean) -> Unit,
+    onGyro3DEnabledChange: (Boolean) -> Unit,
+    onReduceMotionChange: (Boolean) -> Unit,
+    onUseDynamicColorChange: (Boolean) -> Unit,
+    onAdaptiveQualityChange: (Boolean) -> Unit,
+    onReplayIntro: () -> Unit,
+    onOpenAbout: () -> Unit,
     onConnectRoot: () -> Unit,
     onRecheckRoot: () -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
 
     val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
+    val reduceMotion = LocalReduceMotion.current
+    val glassTier = LocalGlassQualityTier.current
+    val backdrop = LocalGlassAmbientBackdrop.current
+    val monoFont = LocalTelemetryMonoFont.current
 
-    ModalBottomSheet(
+    GlasmioMotionBottomSheet(
         onDismissRequest = onDismiss,
+        designMode = designMode,
+        reduceMotion = reduceMotion,
         modifier = Modifier.testTag("settings_sheet"),
     ) {
         Column(
@@ -111,11 +135,18 @@ fun SettingsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.settings_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Column {
+                    Text(
+                        text = stringResource(R.string.settings_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (designMode == AppDesignMode.LIQUID_GLASS) glassTier.label else designMode.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.testTag("close_settings_button"),
@@ -127,7 +158,7 @@ fun SettingsSheet(
                 }
             }
 
-            // Interface Experience Selector with Visual Previews
+            // 3-Mode Appearance Selector (Liquid Glass / M3 Expressive / Legacy)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -139,7 +170,7 @@ fun SettingsSheet(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Interface Experience",
+                        text = "Appearance Mode",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -147,28 +178,78 @@ fun SettingsSheet(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    DesignModePreviewCard(
-                        mode = AppDesignMode.MAXIMALIST,
-                        selected = settings.designMode == AppDesignMode.MAXIMALIST,
-                        onClick = { onDesignModeChange(AppDesignMode.MAXIMALIST) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("design_mode_maximalist"),
-                    )
-                    DesignModePreviewCard(
-                        mode = AppDesignMode.MINIMALIST,
-                        selected = settings.designMode == AppDesignMode.MINIMALIST,
-                        onClick = { onDesignModeChange(AppDesignMode.MINIMALIST) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("design_mode_minimalist"),
-                    )
+                    AppDesignMode.entries.forEach { mode ->
+                        DesignModePreviewCard(
+                            mode = mode,
+                            selected = settings.designMode == mode,
+                            onClick = { onDesignModeChange(mode) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("design_mode_${mode.name.lowercase()}"),
+                        )
+                    }
                 }
             }
 
-            // Simple Dark Mode Toggle & Mode Picker
+            // Motion, 3D Gyro & Quality Controls
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Motion, 3D Gyro & Quality",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                SettingsSwitchRow(
+                    title = "Gyro 3D Parallax & Reflections",
+                    subtitle = "Hardware tilt depth on gauges, glass highlights & 3D logo",
+                    checked = settings.gyro3DEnabled,
+                    onCheckedChange = onGyro3DEnabledChange,
+                    testTag = "gyro_3d_toggle",
+                )
+
+                SettingsSwitchRow(
+                    title = "Reduce Motion",
+                    subtitle = "Disables springs, gyro parallax & intro choreography (syncs with OS animator scale)",
+                    checked = settings.reduceMotion,
+                    onCheckedChange = onReduceMotionChange,
+                    testTag = "reduce_motion_toggle",
+                )
+
+                SettingsSwitchRow(
+                    title = "Adaptive Frame-Rate Quality",
+                    subtitle = "Steps down AGSL lens refraction automatically if device drops below 42 FPS",
+                    checked = settings.adaptiveQualityEnabled,
+                    onCheckedChange = onAdaptiveQualityChange,
+                    testTag = "adaptive_quality_toggle",
+                )
+
+                OutlinedButton(
+                    onClick = onReplayIntro,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("replay_intro_button"),
+                ) {
+                    Icon(Icons.Rounded.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Replay 4.5s Launch Motion Graphic")
+                }
+            }
+
+            HorizontalDivider()
+
+            // Dark Mode Toggle & Mode Picker
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -208,7 +289,7 @@ fun SettingsSheet(
                 }
             }
 
-            // Style Accent Presets
+            // Style Accent & Material You Dynamic Color
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -220,7 +301,7 @@ fun SettingsSheet(
                         tint = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Color & Material You",
+                        text = "Color Palette (60/30/10 & Material You)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium,
                     )
@@ -239,6 +320,15 @@ fun SettingsSheet(
                             modifier = Modifier.testTag("style_preset_${preset.name.lowercase()}"),
                         )
                     }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    SettingsSwitchRow(
+                        title = "Material You Dynamic Wallpaper Colors",
+                        subtitle = "Overrides Signal Red with system wallpaper palette (Android 12+)",
+                        checked = settings.useDynamicColor,
+                        onCheckedChange = onUseDynamicColorChange,
+                        testTag = "dynamic_color_toggle",
+                    )
                 }
             }
 
@@ -286,9 +376,10 @@ fun SettingsSheet(
                             )
                         }
                     }
-                    Switch(
-                        checked = settings.overlayHudEnabled,
-                        onCheckedChange = onOverlayHudChange,
+                    LiquidToggle(
+                        selected = { settings.overlayHudEnabled },
+                        onSelect = onOverlayHudChange,
+                        backdrop = backdrop,
                         modifier = Modifier.testTag("overlay_hud_toggle"),
                     )
                 }
@@ -334,9 +425,10 @@ fun SettingsSheet(
                             )
                         }
                     }
-                    Switch(
-                        checked = settings.liveNotificationEnabled,
-                        onCheckedChange = onLiveNotificationChange,
+                    LiquidToggle(
+                        selected = { settings.liveNotificationEnabled },
+                        onSelect = onLiveNotificationChange,
+                        backdrop = backdrop,
                         modifier = Modifier.testTag("live_notification_toggle"),
                     )
                 }
@@ -344,13 +436,39 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // Refresh Rate
+            // Refresh Rate (LiquidSlider + preset chips)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Real-Time Scan Interval",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Real-Time Scan Interval",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1fs", settings.refreshIntervalMs / 1000f),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontFamily = monoFont,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (designMode == AppDesignMode.LIQUID_GLASS && backdrop != null) {
+                    LiquidSlider(
+                        value = { settings.refreshIntervalMs.toFloat().coerceIn(1000f, 5000f) },
+                        onValueChange = { raw ->
+                            val snapped = ((raw / 500f).roundToLong() * 500L).coerceIn(1000L, 5000L)
+                            if (snapped != settings.refreshIntervalMs) {
+                                onRefreshIntervalChange(snapped)
+                            }
+                        },
+                        valueRange = 1000f..5000f,
+                        visibilityThreshold = 100f,
+                        backdrop = backdrop,
+                        modifier = Modifier.testTag("refresh_interval_slider"),
+                    )
+                }
                 val intervals = listOf(1000L to "1s", 2000L to "2s", 5000L to "5s")
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     intervals.forEachIndexed { index, (ms, label) ->
@@ -371,7 +489,6 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // Diagnostic Toggles
             SettingsSwitchRow(
                 title = "Compact List Density",
                 subtitle = "Show tighter rows to view more apps on screen",
@@ -401,9 +518,9 @@ fun SettingsSheet(
                 subtitle = if (settings.rootEnabled && isRootAvailable) {
                     "Root active (uid=0) — direct force-stop, cache wipe & sysfs access"
                 } else if (settings.rootEnabled) {
-                    "Root enabled in app — tap Connect to su below to trigger superuser prompt"
+                    "Root enabled — tap Connect to su below to trigger superuser prompt"
                 } else {
-                    "Works cleanly without root; tap Connect to su below on Magisk / KernelSU / APatch"
+                    "Works cleanly without root; tap Connect to su on Magisk / KernelSU / APatch"
                 },
                 checked = settings.rootEnabled,
                 onCheckedChange = onRootEnabledChange,
@@ -411,11 +528,11 @@ fun SettingsSheet(
             )
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = if (isRootAvailable) {
                     diagColors.healthy.copy(alpha = 0.10f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
+                    MaterialTheme.colorScheme.surfaceContainer
                 },
                 border = BorderStroke(
                     1.dp,
@@ -428,44 +545,29 @@ fun SettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Security,
-                                contentDescription = null,
-                                tint = if (isRootAvailable) diagColors.healthy else MaterialTheme.colorScheme.primary,
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = if (isRootAvailable) diagColors.healthy else MaterialTheme.colorScheme.primary,
+                        )
+                        Column {
+                            Text(
+                                text = if (isRootAvailable) "Root Status: Granted (uid=0)" else "Root Status: Standard Mode",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            Column {
-                                Text(
-                                    text = if (isRootAvailable) {
-                                        "Root Status: Granted (uid=0)"
-                                    } else {
-                                        "Root Status: Standard Mode"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = if (isRootAvailable) {
-                                        "Connected via su superuser shell"
-                                    } else {
-                                        "Tap Connect to su to open Magisk / KernelSU prompt"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            Text(
+                                text = if (isRootAvailable) "Connected via su superuser shell" else "Tap Connect to su to trigger superuser prompt",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
 
@@ -473,29 +575,48 @@ fun SettingsSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Button(
-                            onClick = onConnectRoot,
-                            enabled = !isConnectingRoot,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("connect_root_button"),
-                        ) {
-                            if (isConnectingRoot) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(16.dp),
+                        if (designMode == AppDesignMode.LIQUID_GLASS && backdrop != null) {
+                            LiquidButton(
+                                onClick = onConnectRoot,
+                                enabled = !isConnectingRoot,
+                                backdrop = backdrop,
+                                surfaceColor = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("connect_root_button"),
+                            ) {
+                                Icon(Icons.Rounded.Terminal, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = when {
+                                        isConnectingRoot -> "Connecting su..."
+                                        isRootAvailable -> "Reconnect su"
+                                        else -> "Connect to su"
+                                    },
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Connecting su...")
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Terminal,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isRootAvailable) "Reconnect su" else "Connect to su")
+                            }
+                        } else {
+                            Button(
+                                onClick = onConnectRoot,
+                                enabled = !isConnectingRoot,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("connect_root_button"),
+                            ) {
+                                if (isConnectingRoot) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Connecting su...")
+                                } else {
+                                    Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isRootAvailable) "Reconnect su" else "Connect to su")
+                                }
                             }
                         }
                         OutlinedButton(
@@ -511,7 +632,7 @@ fun SettingsSheet(
 
             HorizontalDivider()
 
-            // Live App Memory Usage (Unrestricted)
+            // Live Footprint & About / Credits Link
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -529,12 +650,16 @@ fun SettingsSheet(
                     )
                     Column {
                         Text(
-                            text = "App Memory Usage",
+                            text = "App Process RAM (${settings.designMode.title})",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "Unrestricted — Liquid Glass shaders & full icon cache",
+                            text = if (settings.designMode == AppDesignMode.LEGACY) {
+                                "Legacy mode: zero shaders, lightest footprint (<30 MB)"
+                            } else {
+                                "Includes live shader backdrop & full icon cache"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -543,110 +668,21 @@ fun SettingsSheet(
                 Text(
                     text = String.format(Locale.US, "%.1f MB", appFootprintMb),
                     style = MaterialTheme.typography.titleMedium,
+                    fontFamily = monoFont,
                     fontWeight = FontWeight.Bold,
                     color = diagColors.ram,
                 )
             }
 
-            HorizontalDivider()
-
-            // Advanced / Compatibility — Legacy Mode
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            OutlinedButton(
+                onClick = onOpenAbout,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("advanced_compatibility_section"),
+                    .testTag("open_about_button"),
             ) {
-                Text(
-                    text = "Advanced / Compatibility",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (settings.designMode == AppDesignMode.LEGACY) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (settings.designMode == AppDesignMode.LEGACY) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                        },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.History,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Column {
-                                    Text(
-                                        text = "Legacy Mode",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = "Return to the original App Analysis appearance.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Switch(
-                                checked = settings.designMode == AppDesignMode.LEGACY,
-                                onCheckedChange = { enabled ->
-                                    onDesignModeChange(
-                                        if (enabled) AppDesignMode.LEGACY else AppDesignMode.MAXIMALIST,
-                                    )
-                                },
-                                modifier = Modifier.testTag("design_mode_legacy_toggle"),
-                            )
-                        }
-
-                        if (settings.designMode == AppDesignMode.LEGACY) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                FilledTonalButton(
-                                    onClick = { onDesignModeChange(AppDesignMode.MAXIMALIST) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("Switch to Maximalist")
-                                }
-                                OutlinedButton(
-                                    onClick = { onDesignModeChange(AppDesignMode.MINIMALIST) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("Minimalist")
-                                }
-                            }
-                        }
-                    }
-                }
+                Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("About & Open-Source Licenses (Apache-2.0)")
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -662,7 +698,6 @@ private fun DesignModePreviewCard(
     modifier: Modifier = Modifier,
 ) {
     val diagColors = LocalDiagnosticColors.current
-    val isMax = mode == AppDesignMode.MAXIMALIST
     val borderColor = if (selected) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -672,9 +707,9 @@ private fun DesignModePreviewCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surfaceContainer
         },
         border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
         modifier = modifier
@@ -682,82 +717,62 @@ private fun DesignModePreviewCard(
             .clickable(onClick = onClick),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Mini Visual Thumbnail Preview
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
-                        if (isMax) {
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    diagColors.ram.copy(alpha = 0.28f),
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                                    diagColors.healthy.copy(alpha = 0.22f),
+                        when (mode) {
+                            AppDesignMode.LIQUID_GLASS -> Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF0B0B0C),
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.48f),
+                                    Color(0xFF1F1F24),
                                 ),
                             )
-                        } else {
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.surface,
-                                    MaterialTheme.colorScheme.surface,
+                            AppDesignMode.EXPRESSIVE -> Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                    diagColors.ram.copy(alpha = 0.25f),
+                                ),
+                            )
+                            AppDesignMode.LEGACY -> Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    MaterialTheme.colorScheme.surfaceContainerLow,
                                 ),
                             )
                         },
                     )
                     .border(
                         1.dp,
-                        if (isMax) Color.White.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                        if (mode == AppDesignMode.LIQUID_GLASS) Color.White.copy(alpha = 0.35f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
                         RoundedCornerShape(10.dp),
                     )
-                    .padding(8.dp),
+                    .padding(7.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(if (isMax) 10.dp else 7.dp)
-                                .clip(CircleShape)
-                                .background(diagColors.ram),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(if (isMax) 8.dp else 5.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.20f)),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .weight(0.55f)
-                                .height(if (isMax) 6.dp else 3.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(diagColors.ram),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(0.25f)
-                                .height(if (isMax) 6.dp else 3.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(diagColors.internet),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(0.20f)
-                                .height(if (isMax) 6.dp else 3.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(diagColors.cache),
-                        )
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.35f)),
+                    )
                 }
             }
 
@@ -768,24 +783,19 @@ private fun DesignModePreviewCard(
             ) {
                 Text(
                     text = mode.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                 )
                 if (selected) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = "Selected",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(15.dp),
                     )
                 }
             }
-
-            Text(
-                text = if (isMax) "M3 Expressive Violet & Liquid Glass" else "True Minimalist, zero-box hairline UI",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -798,6 +808,8 @@ private fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
 ) {
+    val designMode = LocalAppDesignMode.current
+    val backdrop = LocalGlassAmbientBackdrop.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -819,10 +831,19 @@ private fun SettingsSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag),
-        )
+        if (designMode == AppDesignMode.LIQUID_GLASS && backdrop != null) {
+            LiquidToggle(
+                selected = { checked },
+                onSelect = onCheckedChange,
+                backdrop = backdrop,
+                modifier = Modifier.testTag(testTag),
+            )
+        } else {
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.testTag(testTag),
+            )
+        }
     }
 }

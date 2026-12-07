@@ -1,7 +1,9 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,6 +26,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.AppDesignMode
+import com.example.ui.glass.GlassQualityTier
+import com.example.ui.glass.LocalGlassQualityTier
+import com.example.ui.motion.LocalGyroTilt
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -33,19 +37,17 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.Shadow
 
 val LocalGlassAmbientBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 /**
- * Dual-architecture backdrop powered by Kyant0/AndroidLiquidGlass (`com.kyant.backdrop`)
- * combined with Glasmio-inspired adaptive luminance surface finishing.
- *
- * - MAXIMALIST: Paints a rich M3 Expressive Violet / Indigo luminous backdrop registered via
- *   `Modifier.layerBackdrop(ambientBackdrop)` so cards perform real-time GPU refraction (`lens`),
- *   Gaussian blur (`blur`), color vibrancy (`vibrancy`), and SDF specular edge highlights.
- * - MINIMALIST: Pure flat high-clarity neutral surface with zero decorative orbs or gradients.
- * - LEGACY: Preserved original v1.0.3 solid background.
+ * Ambient backdrop powered by Kyant0/AndroidLiquidGlass (`com.kyant.backdrop`).
+ * Respects GlassQualityTier:
+ * - FULL_REFRACTION (API 33+): GPU backdrop registration + subtle telemetry grid + accent light
+ * - FROSTED_ONLY (API 31-32): GPU backdrop blur without lens shader
+ * - LEGACY_FLAT (API < 31, low-RAM, power save, EXPRESSIVE, LEGACY): Solid neutral 60% surface, zero shaders
  */
 @Composable
 fun GlassAmbientBackdrop(
@@ -53,93 +55,65 @@ fun GlassAmbientBackdrop(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val designMode = LocalAppDesignMode.current
-    val diagColors = LocalDiagnosticColors.current
+    val glassTier = LocalGlassQualityTier.current
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.surface.luminanceApprox() < 0.5f
 
-    if (designMode == AppDesignMode.MAXIMALIST) {
+    if (designMode == AppDesignMode.LIQUID_GLASS && glassTier != GlassQualityTier.LEGACY_FLAT) {
         val ambientBackdrop = rememberLayerBackdrop()
+        val gyroTilt = LocalGyroTilt.current
         Box(modifier = modifier.fillMaxSize()) {
-            // Layer 1: Rich Expressive Violet / Liquid Glass Backdrop Source
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .layerBackdrop(ambientBackdrop)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    Color(0xFF0E081D),
-                                    colorScheme.background,
-                                    Color(0xFF130B29),
-                                )
-                            } else {
-                                listOf(
-                                    Color(0xFFF6EEFF),
-                                    colorScheme.background,
-                                    Color(0xFFEEE6FF),
-                                )
-                            },
-                        ),
-                    ),
+                    .background(colorScheme.background),
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val primaryOrb = colorScheme.primary
-                    val secondaryOrb = colorScheme.tertiary
-                    val ramOrb = diagColors.ram
+                    val shiftX = gyroTilt.normalizedX * size.width * 0.08f
+                    val shiftY = gyroTilt.normalizedY * size.height * 0.06f
 
-                    // Top-left Expressive Violet glow
+                    // Subtle studio sheen + single accent glow for glass refraction contrast
+                    val accentOrb = colorScheme.primary
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                primaryOrb.copy(alpha = if (isDark) 0.42f else 0.28f),
+                                accentOrb.copy(alpha = if (isDark) 0.16f else 0.11f),
                                 Color.Transparent,
                             ),
-                            center = Offset(size.width * 0.16f, size.height * 0.14f),
-                            radius = size.minDimension * 0.78f,
+                            center = Offset(size.width * 0.18f + shiftX, size.height * 0.16f + shiftY),
+                            radius = size.minDimension * 0.72f,
                         ),
-                        center = Offset(size.width * 0.16f, size.height * 0.14f),
-                        radius = size.minDimension * 0.78f,
+                        center = Offset(size.width * 0.18f + shiftX, size.height * 0.16f + shiftY),
+                        radius = size.minDimension * 0.72f,
                     )
 
-                    // Mid-right vibrant Magenta/Violet orb for chromatic glass edge refraction
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                secondaryOrb.copy(alpha = if (isDark) 0.28f else 0.20f),
+                                (if (isDark) Color.White else colorScheme.secondary).copy(
+                                    alpha = if (isDark) 0.07f else 0.08f,
+                                ),
                                 Color.Transparent,
                             ),
-                            center = Offset(size.width * 0.88f, size.height * 0.44f),
-                            radius = size.minDimension * 0.68f,
+                            center = Offset(size.width * 0.85f - shiftX, size.height * 0.78f - shiftY),
+                            radius = size.minDimension * 0.65f,
                         ),
-                        center = Offset(size.width * 0.88f, size.height * 0.44f),
-                        radius = size.minDimension * 0.68f,
+                        center = Offset(size.width * 0.85f - shiftX, size.height * 0.78f - shiftY),
+                        radius = size.minDimension * 0.65f,
                     )
 
-                    // Bottom-left Electric Blue RAM accent orb
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                ramOrb.copy(alpha = if (isDark) 0.26f else 0.18f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.24f, size.height * 0.84f),
-                            radius = size.minDimension * 0.70f,
-                        ),
-                        center = Offset(size.width * 0.24f, size.height * 0.84f),
-                        radius = size.minDimension * 0.70f,
-                    )
-
-                    // Subtle geometric telemetry lines so lens refraction noticeably bends structure at glass rims
-                    val lineStep = 48.dp.toPx()
-                    val gridColor = (if (isDark) Color.White else primaryOrb).copy(alpha = if (isDark) 0.045f else 0.055f)
+                    // Subtle studio hairline grid so lens distortion is crisply legible under floating bars
+                    val lineStep = 56.dp.toPx()
+                    val gridColor = (if (isDark) Color.White else Color.Black)
+                        .copy(alpha = if (isDark) 0.032f else 0.035f)
                     var x = lineStep
                     while (x < size.width) {
                         drawLine(
                             color = gridColor,
                             start = Offset(x, 0f),
                             end = Offset(x, size.height),
-                            strokeWidth = 1.dp.toPx(),
+                            strokeWidth = 0.75.dp.toPx(),
                         )
                         x += lineStep
                     }
@@ -149,14 +123,13 @@ fun GlassAmbientBackdrop(
                             color = gridColor,
                             start = Offset(0f, y),
                             end = Offset(size.width, y),
-                            strokeWidth = 1.dp.toPx(),
+                            strokeWidth = 0.75.dp.toPx(),
                         )
                         y += lineStep
                     }
                 }
             }
 
-            // Layer 2: Foreground Interactive UI sampling ambientBackdrop
             CompositionLocalProvider(LocalGlassAmbientBackdrop provides ambientBackdrop) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     content()
@@ -177,38 +150,51 @@ fun GlassAmbientBackdrop(
 }
 
 /**
- * Floating Liquid Glass bar modifier (used for TopAppBar, Floating Pill Bottom Navigation,
- * and Floating Batch Action Dock in Maximalist mode). Samples the scrolling content backdrop underneath
- * using Kyant0/AndroidLiquidGlass real-time lens refraction + blur + vibrancy + highlight.
+ * Floating Liquid Glass bar modifier (reserved for at most 3 concurrent visible glass surfaces:
+ * Top Bar, Bottom Floating Pill, and active Overlay/Batch Dock).
  */
 @Composable
 fun Modifier.liquidGlassFloatingSurface(
     backdrop: Backdrop?,
     shape: Shape,
     surfaceTint: Color,
-    refractionHeightDp: Dp = 14.dp,
-    refractionAmountDp: Dp = 28.dp,
-    blurRadiusDp: Dp = 22.dp,
+    refractionHeightDp: Dp = 12.dp,
+    refractionAmountDp: Dp = 22.dp,
+    blurRadiusDp: Dp = 18.dp,
 ): Modifier {
-    if (backdrop == null) {
+    val tier = LocalGlassQualityTier.current
+    val gyroTilt = LocalGyroTilt.current
+
+    if (backdrop == null || tier == GlassQualityTier.LEGACY_FLAT) {
         return this
             .clip(shape)
             .background(surfaceTint)
+            .border(
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                shape,
+            )
     }
+
     return this.drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
             vibrancy()
             blur(blurRadiusDp.toPx())
-            lens(
-                refractionHeight = refractionHeightDp.toPx(),
-                refractionAmount = refractionAmountDp.toPx(),
-                depthEffect = true,
-                chromaticAberration = true,
+            if (tier == GlassQualityTier.FULL_REFRACTION) {
+                lens(
+                    refractionHeight = refractionHeightDp.toPx(),
+                    refractionAmount = refractionAmountDp.toPx(),
+                    depthEffect = true,
+                    chromaticAberration = true,
+                )
+            }
+        },
+        highlight = {
+            Highlight.Default.copy(
+                style = HighlightStyle.Default(angle = gyroTilt.highlightAngleDeg),
             )
         },
-        highlight = { Highlight.Default },
         shadow = { Shadow.Default },
         onDrawSurface = { drawRect(surfaceTint) },
     )
@@ -216,88 +202,104 @@ fun Modifier.liquidGlassFloatingSurface(
 
 /**
  * Adaptive diagnostic container across the 3 experiences:
- * - MAXIMALIST: True Liquid Glass powered by `Kyant0/AndroidLiquidGlass` (`drawBackdrop`, `lens`,
- *   `blur`, `vibrancy`, `Highlight.Default`, `Shadow.Default`) + Glasmio-inspired adaptive luminance surface tint.
- * - MINIMALIST: True minimalist — flat zero-box, zero-shadow layout separated by crisp hairline dividers.
- * - LEGACY: Preserved original v1.0.3 M3 filled card.
+ * - LIQUID_GLASS: Lightweight translucent card with gyro specular rim border by default
+ *   (or full `drawBackdrop` only when `useLiveGlassBackdrop = true` for hero surfaces, staying <= 3 total).
+ * - EXPRESSIVE: Rounded M3 Expressive surface with clean elevation & crisp border.
+ * - LEGACY: Flat Material 3 card, zero blur, zero shaders, minimal memory footprint.
  */
 @Composable
 fun AdaptiveDiagnosticCard(
     modifier: Modifier = Modifier,
     accentTint: Color? = null,
     isHighlighted: Boolean = false,
-    legacyShape: Shape = RoundedCornerShape(16.dp),
+    useLiveGlassBackdrop: Boolean = false,
+    legacyShape: Shape = RoundedCornerShape(14.dp),
     maximalistRadius: Dp = 24.dp,
-    showMinimalistDivider: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val designMode = LocalAppDesignMode.current
+    val glassTier = LocalGlassQualityTier.current
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.surface.luminanceApprox() < 0.5f
     val ambientBackdrop = LocalGlassAmbientBackdrop.current
+    val gyroTilt = LocalGyroTilt.current
 
     when (designMode) {
-        AppDesignMode.MAXIMALIST -> {
+        AppDesignMode.LIQUID_GLASS -> {
             val shape = RoundedCornerShape(maximalistRadius)
             val surfaceTint = when {
-                isHighlighted -> colorScheme.primaryContainer.copy(alpha = if (isDark) 0.52f else 0.58f)
+                isHighlighted -> colorScheme.primaryContainer.copy(alpha = if (isDark) 0.56f else 0.72f)
                 accentTint != null -> accentTint.copy(alpha = if (isDark) 0.24f else 0.18f)
-                isDark -> colorScheme.surfaceContainerLow.copy(alpha = 0.54f)
-                else -> Color.White.copy(alpha = 0.66f)
+                isDark -> colorScheme.surfaceContainerLow.copy(alpha = 0.74f)
+                else -> Color.White.copy(alpha = 0.84f)
             }
 
-            val glassModifier = if (ambientBackdrop != null) {
-                Modifier.drawBackdrop(
-                    backdrop = ambientBackdrop,
-                    shape = { shape },
-                    effects = {
-                        vibrancy()
-                        blur(18.dp.toPx())
-                        lens(
-                            refractionHeight = 12.dp.toPx(),
-                            refractionAmount = 22.dp.toPx(),
-                            depthEffect = true,
-                            chromaticAberration = true,
-                        )
-                    },
-                    highlight = { Highlight.Default },
-                    shadow = { Shadow.Default },
-                    onDrawSurface = { drawRect(surfaceTint) },
-                )
+            if (useLiveGlassBackdrop && ambientBackdrop != null && glassTier != GlassQualityTier.LEGACY_FLAT) {
+                Box(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .drawBackdrop(
+                            backdrop = ambientBackdrop,
+                            shape = { shape },
+                            effects = {
+                                vibrancy()
+                                blur(16.dp.toPx())
+                                if (glassTier == GlassQualityTier.FULL_REFRACTION) {
+                                    lens(
+                                        refractionHeight = 10.dp.toPx(),
+                                        refractionAmount = 18.dp.toPx(),
+                                        depthEffect = true,
+                                    )
+                                }
+                            },
+                            highlight = {
+                                Highlight.Default.copy(
+                                    style = HighlightStyle.Default(angle = gyroTilt.highlightAngleDeg),
+                                )
+                            },
+                            shadow = { Shadow.Default },
+                            onDrawSurface = { drawRect(surfaceTint) },
+                        ),
+                ) {
+                    Column(content = content)
+                }
             } else {
-                Modifier
-                    .clip(shape)
-                    .background(surfaceTint)
-            }
-
-            Box(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .then(glassModifier),
-            ) {
-                Column(content = content)
+                val rimShift = (gyroTilt.normalizedX * 0.12f).coerceIn(-0.12f, 0.12f)
+                val topRimAlpha = (if (isDark) 0.18f else 0.85f) + rimShift
+                val bottomRimAlpha = (if (isDark) 0.06f else 0.35f) - rimShift
+                val borderBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = topRimAlpha.coerceIn(0.04f, 0.9f)),
+                        (if (isHighlighted) colorScheme.primary else colorScheme.outline)
+                            .copy(alpha = bottomRimAlpha.coerceIn(0.04f, 0.5f)),
+                    ),
+                )
+                Box(
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(surfaceTint)
+                        .border(BorderStroke(1.dp, borderBrush), shape),
+                ) {
+                    Column(content = content)
+                }
             }
         }
 
-        AppDesignMode.MINIMALIST -> {
-            val rowBg = when {
-                isHighlighted -> colorScheme.primaryContainer.copy(alpha = 0.22f)
-                accentTint != null -> accentTint.copy(alpha = 0.08f)
-                else -> Color.Transparent
+        AppDesignMode.EXPRESSIVE -> {
+            val shape = RoundedCornerShape(maximalistRadius + 4.dp)
+            val container = when {
+                isHighlighted -> colorScheme.primaryContainer.copy(alpha = 0.58f)
+                accentTint != null -> accentTint.copy(alpha = 0.28f)
+                else -> colorScheme.surfaceContainerLow
             }
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .background(rowBg),
-            ) {
-                Column(content = content)
-                if (showMinimalistDivider) {
-                    HorizontalDivider(
-                        thickness = 0.75.dp,
-                        color = colorScheme.outline.copy(alpha = 0.65f),
-                    )
-                }
-            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = container),
+                shape = shape,
+                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = modifier.fillMaxWidth(),
+                content = content,
+            )
         }
 
         AppDesignMode.LEGACY -> {

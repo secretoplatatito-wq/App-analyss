@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -17,7 +18,6 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -30,11 +30,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AppDesignMode
 import com.example.model.BatchActionType
 import com.example.model.ConfirmDialogState
+import com.example.ui.glass.GlasmioMotionDialog
+import com.example.ui.glass.LiquidButton
+import com.example.ui.theme.LocalAppDesignMode
+import com.example.ui.theme.LocalGlassAmbientBackdrop
+import com.example.ui.theme.LocalReduceMotion
 import com.example.util.Formatters
 
 @Composable
@@ -46,115 +56,87 @@ fun DiagnosticConfirmationDialogs(
     onAdvanceUninstallStep: () -> Unit,
     onToggleUninstallAck: (Boolean) -> Unit,
 ) {
+    val designMode = LocalAppDesignMode.current
+    val reduceMotion = LocalReduceMotion.current
+
     when (dialogState) {
         null -> Unit
 
         is ConfirmDialogState.SingleForceStop -> {
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.PowerSettingsNew,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                },
-                title = { Text("Force Stop ${dialogState.app.appName}?") },
-                text = {
-                    Text(
-                        if (isRootAvailable) {
-                            "This will immediately terminate ${dialogState.app.packageName} using root (am force-stop). Any unsaved state in that app will be lost."
-                        } else {
-                            "Non-root mode will open Android App Info so you can tap Force Stop directly for ${dialogState.app.appName}."
-                        },
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = onConfirmExecute,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier.testTag("confirm_force_stop_button"),
-                    ) {
-                        Text("Force Stop")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel_dialog_button")) {
-                        Text("Cancel")
-                    }
-                },
-            )
+            GlasmioActionDialog(
+                designMode = designMode,
+                reduceMotion = reduceMotion,
+                icon = Icons.Rounded.PowerSettingsNew,
+                iconTint = MaterialTheme.colorScheme.error,
+                title = "Force Stop ${dialogState.app.appName}?",
+                confirmLabel = "Force Stop",
+                confirmColor = MaterialTheme.colorScheme.error,
+                confirmTestTag = "confirm_force_stop_button",
+                onDismiss = onDismiss,
+                onConfirm = onConfirmExecute,
+            ) {
+                Text(
+                    text = if (isRootAvailable) {
+                        "Immediately terminate ${dialogState.app.packageName} via root (am force-stop). Unsaved app state will be lost."
+                    } else {
+                        "Standard mode opens Android App Info so you can Force Stop ${dialogState.app.appName}."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         is ConfirmDialogState.SingleKill -> {
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Memory,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                },
-                title = { Text("Kill Background Process?") },
-                text = {
-                    Text("Release RAM held by inactive background processes of ${dialogState.app.appName} (${dialogState.app.packageName}).")
-                },
-                confirmButton = {
-                    Button(
-                        onClick = onConfirmExecute,
-                        modifier = Modifier.testTag("confirm_kill_button"),
-                    ) {
-                        Text("Kill Process")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel_dialog_button")) {
-                        Text("Cancel")
-                    }
-                },
-            )
+            GlasmioActionDialog(
+                designMode = designMode,
+                reduceMotion = reduceMotion,
+                icon = Icons.Rounded.Memory,
+                iconTint = MaterialTheme.colorScheme.primary,
+                title = "Kill Background Process?",
+                confirmLabel = "Kill Process",
+                confirmColor = MaterialTheme.colorScheme.primary,
+                confirmTestTag = "confirm_kill_button",
+                onDismiss = onDismiss,
+                onConfirm = onConfirmExecute,
+            ) {
+                Text(
+                    text = "Release RAM held by inactive background processes of ${dialogState.app.appName} (${dialogState.app.packageName}).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         is ConfirmDialogState.QuickRamBoost -> {
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Bolt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+            GlasmioActionDialog(
+                designMode = designMode,
+                reduceMotion = reduceMotion,
+                icon = Icons.Rounded.Bolt,
+                iconTint = MaterialTheme.colorScheme.primary,
+                title = "Quick RAM Boost?",
+                confirmLabel = "Boost Now",
+                confirmColor = MaterialTheme.colorScheme.primary,
+                confirmTestTag = "confirm_ram_boost_button",
+                onDismiss = onDismiss,
+                onConfirm = onConfirmExecute,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Reclaim memory from ${dialogState.killableCount} inactive background process(es) (~${Formatters.formatBytes(dialogState.reclaimableBytes)}). Pinned/protected apps will be skipped.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                },
-                title = { Text("Quick RAM Boost?") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isRootAvailable) {
                         Text(
-                            "Reclaim memory from ${dialogState.killableCount} inactive background process(es) (~${Formatters.formatBytes(dialogState.reclaimableBytes)}). Pinned/protected apps will be skipped.",
+                            text = "Root boost active: also runs am kill-all & drops kernel page caches.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
                         )
-                        if (isRootAvailable) {
-                            Text(
-                                text = "Root boost enabled: also runs am kill-all & drops kernel page caches.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
                     }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = onConfirmExecute,
-                        modifier = Modifier.testTag("confirm_ram_boost_button"),
-                    ) {
-                        Text("Boost Now")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel_dialog_button")) {
-                        Text("Cancel")
-                    }
-                },
-            )
+                }
+            }
         }
 
         is ConfirmDialogState.BatchConfirm -> {
@@ -167,53 +149,54 @@ fun DiagnosticConfirmationDialogs(
             val namesPreview = dialogState.apps.take(6).joinToString("\n") { "• ${it.appName}" } +
                 if (dialogState.apps.size > 6) "\n• ...and ${dialogState.apps.size - 6} more" else ""
 
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                icon = { Icon(imageVector = icon, contentDescription = null) },
-                title = { Text("${dialogState.action.title} (${dialogState.apps.size} apps)") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            when (dialogState.action) {
-                                BatchActionType.CLEAR_CACHE -> "Clear temporary cache files for the selected apps?"
-                                BatchActionType.CLEAR_RAM -> "Kill background processes and free RAM for the selected apps?"
-                                BatchActionType.FORCE_STOP -> "Force stop all processes for the selected apps?"
-                                BatchActionType.UNINSTALL -> "Uninstall selected apps?"
-                            },
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = namesPreview,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(10.dp),
-                            )
-                        }
-                    }
+            GlasmioActionDialog(
+                designMode = designMode,
+                reduceMotion = reduceMotion,
+                icon = icon,
+                iconTint = if (dialogState.action == BatchActionType.FORCE_STOP) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
                 },
-                confirmButton = {
-                    Button(
-                        onClick = onConfirmExecute,
-                        modifier = Modifier.testTag("confirm_batch_action_button"),
+                title = "${dialogState.action.title} (${dialogState.apps.size} apps)",
+                confirmLabel = "Confirm ${dialogState.action.title}",
+                confirmColor = MaterialTheme.colorScheme.primary,
+                confirmTestTag = "confirm_batch_action_button",
+                onDismiss = onDismiss,
+                onConfirm = onConfirmExecute,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = when (dialogState.action) {
+                            BatchActionType.CLEAR_CACHE -> "Clear temporary cache files for the selected apps?"
+                            BatchActionType.CLEAR_RAM -> "Kill background processes and free RAM for the selected apps?"
+                            BatchActionType.FORCE_STOP -> "Force stop all processes for the selected apps?"
+                            BatchActionType.UNINSTALL -> "Uninstall selected apps?"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Confirm ${dialogState.action.title}")
+                        Text(
+                            text = namesPreview,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp),
+                        )
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel_dialog_button")) {
-                        Text("Cancel")
-                    }
-                },
-            )
+                }
+            }
         }
 
         is ConfirmDialogState.TripleUninstall -> {
             TripleUninstallDialog(
                 state = dialogState,
                 isRootAvailable = isRootAvailable,
+                designMode = designMode,
+                reduceMotion = reduceMotion,
                 onDismiss = onDismiss,
                 onNextStep = onAdvanceUninstallStep,
                 onToggleAck = onToggleUninstallAck,
@@ -224,47 +207,149 @@ fun DiagnosticConfirmationDialogs(
 }
 
 @Composable
+private fun GlasmioActionDialog(
+    designMode: AppDesignMode,
+    reduceMotion: Boolean,
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    confirmLabel: String,
+    confirmColor: Color,
+    confirmTestTag: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    body: @Composable () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val backdrop = LocalGlassAmbientBackdrop.current
+
+    GlasmioMotionDialog(
+        onDismissRequest = onDismiss,
+        designMode = designMode,
+        reduceMotion = reduceMotion,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(26.dp),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            body()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("cancel_dialog_button"),
+                ) {
+                    Text("Cancel")
+                }
+                Spacer(Modifier.width(8.dp))
+                if (designMode == AppDesignMode.LIQUID_GLASS && backdrop != null) {
+                    LiquidButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onConfirm()
+                        },
+                        backdrop = backdrop,
+                        surfaceColor = confirmColor,
+                        modifier = Modifier.testTag(confirmTestTag),
+                    ) {
+                        Text(confirmLabel, color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onConfirm()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = confirmColor),
+                        modifier = Modifier.testTag(confirmTestTag),
+                    ) {
+                        Text(confirmLabel)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TripleUninstallDialog(
     state: ConfirmDialogState.TripleUninstall,
     isRootAvailable: Boolean,
+    designMode: AppDesignMode,
+    reduceMotion: Boolean,
     onDismiss: () -> Unit,
     onNextStep: () -> Unit,
     onToggleAck: (Boolean) -> Unit,
     onFinalConfirm: () -> Unit,
 ) {
     val systemAppCount = state.apps.count { it.isSystemApp }
+    val haptic = LocalHapticFeedback.current
+    val backdrop = LocalGlassAmbientBackdrop.current
 
-    AlertDialog(
+    GlasmioMotionDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = if (state.step == 3) Icons.Rounded.DeleteForever else Icons.Rounded.WarningAmber,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(28.dp),
-            )
-        },
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        designMode = designMode,
+        reduceMotion = reduceMotion,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = if (state.step == 3) Icons.Rounded.DeleteForever else Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(28.dp),
+                )
                 Text(
                     text = when (state.step) {
                         1 -> "Uninstall Confirmation (1 of 3)"
                         2 -> "Verify App Data Removal (2 of 3)"
                         else -> "Final Security Check (3 of 3)"
                     },
-                    fontWeight = FontWeight.SemiBold,
-                )
-                LinearProgressIndicator(
-                    progress = { state.step / 3f },
-                    color = MaterialTheme.colorScheme.error,
-                    trackColor = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
                 )
             }
-        },
-        text = {
+
+            LinearProgressIndicator(
+                progress = { state.step / 3f },
+                color = MaterialTheme.colorScheme.error,
+                trackColor = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp),
+            )
+
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -272,11 +357,11 @@ private fun TripleUninstallDialog(
                 when (state.step) {
                     1 -> {
                         Text(
-                            "You selected ${state.apps.size} app(s) for uninstallation. Review the list carefully before continuing:",
+                            text = "You selected ${state.apps.size} app(s) for uninstallation. Review the list carefully before continuing:",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -293,7 +378,7 @@ private fun TripleUninstallDialog(
 
                     2 -> {
                         Text(
-                            "Uninstalling removes both the application binaries and all local app data/caches for these ${state.apps.size} package(s).",
+                            text = "Uninstalling removes both the application binaries and all local app data/caches for these ${state.apps.size} package(s).",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         if (systemAppCount > 0) {
@@ -323,7 +408,7 @@ private fun TripleUninstallDialog(
 
                     else -> {
                         Text(
-                            "This is the final confirmation step. Confirm below to proceed with uninstalling ${state.apps.size} app(s).",
+                            text = "This is the final confirmation step. Confirm below to proceed with uninstalling ${state.apps.size} app(s).",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Spacer(modifier = Modifier.height(2.dp))
@@ -345,31 +430,59 @@ private fun TripleUninstallDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            if (state.step < 3) {
-                Button(
-                    onClick = onNextStep,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("uninstall_next_step_button"),
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("cancel_dialog_button"),
                 ) {
-                    Text("Continue (${state.step}/3)")
+                    Text("Cancel")
                 }
-            } else {
-                Button(
-                    onClick = onFinalConfirm,
-                    enabled = state.acknowledgedFinalWarning,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("uninstall_final_confirm_button"),
-                ) {
-                    Text("Uninstall Permanently")
+                Spacer(Modifier.width(8.dp))
+                if (state.step < 3) {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onNextStep()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.testTag("uninstall_next_step_button"),
+                    ) {
+                        Text("Continue (${state.step}/3)")
+                    }
+                } else {
+                    if (designMode == AppDesignMode.LIQUID_GLASS && backdrop != null) {
+                        LiquidButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onFinalConfirm()
+                            },
+                            enabled = state.acknowledgedFinalWarning,
+                            backdrop = backdrop,
+                            surfaceColor = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("uninstall_final_confirm_button"),
+                        ) {
+                            Text("Uninstall Permanently", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onFinalConfirm()
+                            },
+                            enabled = state.acknowledgedFinalWarning,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.testTag("uninstall_final_confirm_button"),
+                        ) {
+                            Text("Uninstall Permanently")
+                        }
+                    }
                 }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag("cancel_dialog_button")) {
-                Text("Cancel")
-            }
-        },
-    )
+        }
+    }
 }

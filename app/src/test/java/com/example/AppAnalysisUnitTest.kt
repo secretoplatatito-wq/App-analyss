@@ -1,11 +1,17 @@
 package com.example
 
+import android.os.Build
 import com.example.data.RootShellExecutor
+import com.example.data.SettingsStore
 import com.example.model.AppDesignMode
 import com.example.model.AppMetricEntry
 import com.example.model.AppStylePreset
 import com.example.model.DiagnosticSettings
 import com.example.model.SortFilterMode
+import com.example.ui.glass.GlassPerformanceGovernor
+import com.example.ui.glass.GlassQualityTier
+import com.example.ui.glass.GlasmioAlertMotion
+import com.example.ui.glass.GlasmioSheetMotion
 import com.example.util.Formatters
 import com.example.viewmodel.AppAnalysisViewModel
 import org.junit.Assert.assertEquals
@@ -17,13 +23,76 @@ import org.junit.Test
 class AppAnalysisUnitTest {
 
     @Test
-    fun diagnosticSettings_defaultsToMaximalistAndNonRoot() {
+    fun diagnosticSettings_defaultsToLiquidGlassSignalRedAndNonRoot() {
         val defaults = DiagnosticSettings()
-        assertEquals(AppDesignMode.MAXIMALIST, defaults.designMode)
-        assertEquals(AppStylePreset.EXPRESSIVE_VIOLET, defaults.stylePreset)
+        assertEquals(AppDesignMode.LIQUID_GLASS, defaults.designMode)
+        assertEquals(AppStylePreset.SIGNAL_RED, defaults.stylePreset)
+        assertTrue(defaults.gyro3DEnabled)
+        assertTrue(defaults.adaptiveQualityEnabled)
+        assertFalse(defaults.reduceMotion)
         assertFalse(defaults.rootEnabled)
         assertFalse(defaults.overlayHudEnabled)
         assertFalse(defaults.liveNotificationEnabled)
+    }
+
+    @Test
+    fun glassPerformanceGovernor_andAutoDesignMode_handleApiAndLowEndFallbacks() {
+        assertEquals(
+            AppDesignMode.LEGACY,
+            SettingsStore.resolveAutoDesignMode(
+                sdkInt = Build.VERSION_CODES.Q,
+                isLowRamDevice = false,
+                isPowerSaveMode = false,
+            ),
+        )
+        assertEquals(
+            AppDesignMode.LEGACY,
+            SettingsStore.resolveAutoDesignMode(
+                sdkInt = Build.VERSION_CODES.TIRAMISU,
+                isLowRamDevice = true,
+                isPowerSaveMode = false,
+            ),
+        )
+        assertEquals(
+            AppDesignMode.LIQUID_GLASS,
+            SettingsStore.resolveAutoDesignMode(
+                sdkInt = Build.VERSION_CODES.TIRAMISU,
+                isLowRamDevice = false,
+                isPowerSaveMode = false,
+            ),
+        )
+
+        assertEquals(
+            GlassQualityTier.FULL_REFRACTION,
+            GlassPerformanceGovernor.resolveTier(sdkInt = 33, designMode = AppDesignMode.LIQUID_GLASS),
+        )
+        assertEquals(
+            GlassQualityTier.FROSTED_ONLY,
+            GlassPerformanceGovernor.resolveTier(sdkInt = 31, designMode = AppDesignMode.LIQUID_GLASS),
+        )
+        assertEquals(
+            GlassQualityTier.FROSTED_ONLY,
+            GlassPerformanceGovernor.resolveTier(sdkInt = 35, designMode = AppDesignMode.LIQUID_GLASS, fpsStepDown = true),
+        )
+        assertEquals(
+            GlassQualityTier.LEGACY_FLAT,
+            GlassPerformanceGovernor.resolveTier(sdkInt = 29, designMode = AppDesignMode.LIQUID_GLASS),
+        )
+        assertEquals(
+            GlassQualityTier.LEGACY_FLAT,
+            GlassPerformanceGovernor.resolveTier(sdkInt = 35, designMode = AppDesignMode.LEGACY),
+        )
+    }
+
+    @Test
+    fun glasmioMotionCurves_clampAndRubberBandCleanly() {
+        assertEquals(0f, GlasmioAlertMotion.Timing.transform(0f), 0.0001f)
+        assertEquals(1f, GlasmioAlertMotion.Timing.transform(1f), 0.0001f)
+        val mid = GlasmioAlertMotion.Timing.transform(0.5f)
+        assertTrue(mid > 0.8f && mid < 1.0f)
+
+        val clampedDrag = GlasmioSheetMotion.rubberBand(excess = -200f, extent = 120f)
+        assertTrue(clampedDrag < 0f && clampedDrag > -120f)
     }
 
     @Test

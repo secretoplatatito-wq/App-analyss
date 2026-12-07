@@ -1,6 +1,9 @@
 package com.example.ui.theme
 
+import android.app.ActivityManager
+import android.content.Context
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +24,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.example.model.AppDesignMode
 import com.example.model.AppStylePreset
+import com.example.ui.glass.GlassPerformanceGovernor
+import com.example.ui.glass.GlassQualityTier
+import com.example.ui.glass.LocalGlassQualityTier
 
 data class DiagnosticColors(
     val ram: Color,
@@ -46,27 +52,85 @@ val LocalDiagnosticColors = staticCompositionLocalOf {
     )
 }
 
-val LocalAppDesignMode = staticCompositionLocalOf { AppDesignMode.MAXIMALIST }
+val LocalAppDesignMode = staticCompositionLocalOf { AppDesignMode.LIQUID_GLASS }
 val LocalTelemetryMonoFont = staticCompositionLocalOf { TelemetryMonoFontFamily }
 val LocalReduceMotion = staticCompositionLocalOf { false }
 
-private val ExpressiveShapes = Shapes(
+private val LiquidGlassShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(34.dp),
 )
 
-private val MinimalistShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(6.dp),
-    medium = RoundedCornerShape(8.dp),
-    large = RoundedCornerShape(10.dp),
-    extraLarge = RoundedCornerShape(12.dp),
+private val ExpressiveShapes = Shapes(
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(18.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(30.dp),
+    extraLarge = RoundedCornerShape(36.dp),
 )
 
 private val LegacyShapes = Shapes()
+
+private fun buildSignalRedDarkScheme(): ColorScheme = darkColorScheme(
+    primary = SignalRedAccentDark,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF471210),
+    onPrimaryContainer = Color(0xFFFFDAD6),
+    secondary = OffWhiteTextDark,
+    onSecondary = ObsidianBgDark,
+    secondaryContainer = ObsidianContainerHighDark,
+    onSecondaryContainer = OffWhiteTextDark,
+    tertiary = MutedNeutralDark,
+    onTertiary = ObsidianBgDark,
+    tertiaryContainer = ObsidianContainerDark,
+    onTertiaryContainer = OffWhiteTextDark,
+    error = NetRedDark,
+    onError = Color(0xFF450A0A),
+    errorContainer = NetRedContainerDark,
+    onErrorContainer = Color(0xFFFECACA),
+    background = ObsidianBgDark,
+    onBackground = OffWhiteTextDark,
+    surface = ObsidianBgDark,
+    onSurface = OffWhiteTextDark,
+    surfaceVariant = ObsidianContainerDark,
+    surfaceContainerLow = ObsidianCardDark,
+    surfaceContainer = ObsidianContainerDark,
+    surfaceContainerHigh = ObsidianContainerHighDark,
+    onSurfaceVariant = MutedNeutralDark,
+    outline = OutlineNeutralDark,
+)
+
+private fun buildSignalRedLightScheme(): ColorScheme = lightColorScheme(
+    primary = SignalRedAccentLight,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFDAD6),
+    onPrimaryContainer = Color(0xFF410002),
+    secondary = InkTextLight,
+    onSecondary = Color.White,
+    secondaryContainer = CeramicContainerHighLight,
+    onSecondaryContainer = InkTextLight,
+    tertiary = MutedNeutralLight,
+    onTertiary = Color.White,
+    tertiaryContainer = CeramicContainerLight,
+    onTertiaryContainer = InkTextLight,
+    error = NetRedLight,
+    onError = Color.White,
+    errorContainer = NetRedContainerLight,
+    onErrorContainer = Color(0xFF410E0B),
+    background = CeramicBgLight,
+    onBackground = InkTextLight,
+    surface = CeramicBgLight,
+    onSurface = InkTextLight,
+    surfaceVariant = CeramicContainerLight,
+    surfaceContainerLow = CeramicCardLight,
+    surfaceContainer = CeramicContainerLight,
+    surfaceContainerHigh = CeramicContainerHighLight,
+    onSurfaceVariant = MutedNeutralLight,
+    outline = OutlineNeutralLight,
+)
 
 private fun buildExpressiveVioletLightScheme() = lightColorScheme(
     primary = ExpressiveVioletPrimaryLight,
@@ -85,16 +149,16 @@ private fun buildExpressiveVioletLightScheme() = lightColorScheme(
     onError = Color.White,
     errorContainer = NetRedContainerLight,
     onErrorContainer = Color(0xFF410E0B),
-    background = ExpressiveVioletBgLight,
-    onBackground = Color(0xFF1D1B20),
-    surface = ExpressiveVioletBgLight,
-    onSurface = Color(0xFF1D1B20),
-    surfaceVariant = Color(0xFFEDE7F6),
-    surfaceContainerLow = ExpressiveVioletSurfaceCardLight,
-    surfaceContainer = Color(0xFFF3ECFF),
-    surfaceContainerHigh = Color(0xFFEBE2FC),
-    onSurfaceVariant = Color(0xFF49454F),
-    outline = ExpressiveVioletOutlineLight,
+    background = CeramicBgLight,
+    onBackground = InkTextLight,
+    surface = CeramicBgLight,
+    onSurface = InkTextLight,
+    surfaceVariant = CeramicContainerLight,
+    surfaceContainerLow = CeramicCardLight,
+    surfaceContainer = CeramicContainerLight,
+    surfaceContainerHigh = CeramicContainerHighLight,
+    onSurfaceVariant = MutedNeutralLight,
+    outline = OutlineNeutralLight,
 )
 
 private fun buildExpressiveVioletDarkScheme() = darkColorScheme(
@@ -114,109 +178,46 @@ private fun buildExpressiveVioletDarkScheme() = darkColorScheme(
     onError = Color(0xFF450A0A),
     errorContainer = NetRedContainerDark,
     onErrorContainer = Color(0xFFFECACA),
-    background = ExpressiveVioletBgDark,
-    onBackground = Color(0xFFEDE8F5),
-    surface = ExpressiveVioletBgDark,
-    onSurface = Color(0xFFEDE8F5),
-    surfaceVariant = Color(0xFF261E3D),
-    surfaceContainerLow = ExpressiveVioletSurfaceCardDark,
-    surfaceContainer = Color(0xFF1E1633),
-    surfaceContainerHigh = Color(0xFF2B2147),
-    onSurfaceVariant = Color(0xFFC5BCD6),
-    outline = ExpressiveVioletOutlineDark,
+    background = ObsidianBgDark,
+    onBackground = OffWhiteTextDark,
+    surface = ObsidianBgDark,
+    onSurface = OffWhiteTextDark,
+    surfaceVariant = ObsidianContainerDark,
+    surfaceContainerLow = ObsidianCardDark,
+    surfaceContainer = ObsidianContainerDark,
+    surfaceContainerHigh = ObsidianContainerHighDark,
+    onSurfaceVariant = MutedNeutralDark,
+    outline = OutlineNeutralDark,
 )
 
-private fun buildLightColorScheme(primaryColor: Color, primaryContainer: Color) = lightColorScheme(
-    primary = primaryColor,
-    onPrimary = Color.White,
-    primaryContainer = primaryContainer,
-    onPrimaryContainer = Color(0xFF062E6F),
-    secondary = HealthyGreenLight,
-    onSecondary = Color.White,
-    secondaryContainer = HealthyGreenContainerLight,
-    onSecondaryContainer = Color(0xFF072711),
-    tertiary = CacheAmberLight,
-    onTertiary = Color.White,
-    tertiaryContainer = CacheYellowContainerLight,
-    onTertiaryContainer = Color(0xFF3F2000),
-    error = NetRedLight,
-    onError = Color.White,
-    errorContainer = NetRedContainerLight,
-    onErrorContainer = Color(0xFF410E0B),
-    background = SurfaceLight,
-    onBackground = OnSurfaceLight,
-    surface = SurfaceLight,
-    onSurface = OnSurfaceLight,
-    surfaceVariant = Color(0xFFEEF1F5),
-    surfaceContainerLow = SurfaceCardLight,
-    surfaceContainer = Color(0xFFF1F3F4),
-    surfaceContainerHigh = Color(0xFFE8EAED),
-    onSurfaceVariant = OnSurfaceVariantLight,
-    outline = OutlineLight,
-)
+private fun buildAccentLightScheme(primaryColor: Color, primaryContainer: Color) =
+    buildSignalRedLightScheme().copy(
+        primary = primaryColor,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = Color(0xFF062E6F),
+    )
 
-private fun buildDarkColorScheme(primaryColor: Color, primaryContainer: Color) = darkColorScheme(
-    primary = primaryColor,
-    onPrimary = Color(0xFF041E49),
-    primaryContainer = primaryContainer,
-    onPrimaryContainer = Color(0xFFD3E3FD),
-    secondary = HealthyGreenDark,
-    onSecondary = Color(0xFF052E16),
-    secondaryContainer = HealthyGreenContainerDark,
-    onSecondaryContainer = Color(0xFFBBF7D0),
-    tertiary = CacheYellowDark,
-    onTertiary = Color(0xFF3A2500),
-    tertiaryContainer = CacheYellowContainerDark,
-    onTertiaryContainer = Color(0xFFFEF08A),
-    error = NetRedDark,
-    onError = Color(0xFF450A0A),
-    errorContainer = NetRedContainerDark,
-    onErrorContainer = Color(0xFFFECACA),
-    background = SurfaceDark,
-    onBackground = OnSurfaceDark,
-    surface = SurfaceDark,
-    onSurface = OnSurfaceDark,
-    surfaceVariant = Color(0xFF1E293B),
-    surfaceContainerLow = SurfaceCardDark,
-    surfaceContainer = Color(0xFF1A253C),
-    surfaceContainerHigh = Color(0xFF25324D),
-    onSurfaceVariant = OnSurfaceVariantDark,
-    outline = OutlineDark,
-)
-
-private fun ColorScheme.asTrueMinimalist(darkTheme: Boolean): ColorScheme {
-    return if (darkTheme) {
-        copy(
-            background = MinimalSurfaceDark,
-            surface = MinimalSurfaceDark,
-            surfaceContainerLow = MinimalSurfaceCardDark,
-            surfaceContainer = Color(0xFF141418),
-            surfaceContainerHigh = Color(0xFF1C1C22),
-            surfaceVariant = Color(0xFF18181D),
-            outline = MinimalOutlineDark,
-        )
-    } else {
-        copy(
-            background = MinimalSurfaceLight,
-            surface = MinimalSurfaceLight,
-            surfaceContainerLow = MinimalSurfaceCardLight,
-            surfaceContainer = Color(0xFFF3F4F6),
-            surfaceContainerHigh = Color(0xFFECEEF1),
-            surfaceVariant = Color(0xFFF3F4F6),
-            outline = MinimalOutlineLight,
-        )
-    }
-}
+private fun buildAccentDarkScheme(primaryColor: Color, primaryContainer: Color) =
+    buildSignalRedDarkScheme().copy(
+        primary = primaryColor,
+        onPrimary = Color(0xFF041E49),
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = Color(0xFFD3E3FD),
+    )
 
 @Composable
 fun AppAnalysisTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    stylePreset: AppStylePreset = AppStylePreset.EXPRESSIVE_VIOLET,
-    designMode: AppDesignMode = AppDesignMode.MAXIMALIST,
+    stylePreset: AppStylePreset = AppStylePreset.SIGNAL_RED,
+    designMode: AppDesignMode = AppDesignMode.LIQUID_GLASS,
+    userReduceMotion: Boolean = false,
+    useDynamicColor: Boolean = false,
+    fpsStepDown: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val reduceMotion = remember(context) {
+
+    val systemReduceMotion = remember(context) {
         runCatching {
             Settings.Global.getFloat(
                 context.contentResolver,
@@ -225,32 +226,45 @@ fun AppAnalysisTheme(
             ) == 0f
         }.getOrDefault(false)
     }
+    val reduceMotion = userReduceMotion || systemReduceMotion
 
-    val baseScheme = when {
-        stylePreset == AppStylePreset.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+    val glassTier = remember(context, designMode, fpsStepDown) {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        GlassPerformanceGovernor.resolveTier(
+            sdkInt = Build.VERSION.SDK_INT,
+            isLowRamDevice = am?.isLowRamDevice == true,
+            isPowerSaveMode = pm?.isPowerSaveMode == true,
+            designMode = designMode,
+            fpsStepDown = fpsStepDown,
+        )
+    }
+
+    val dynamicEnabled = (useDynamicColor || stylePreset == AppStylePreset.DYNAMIC) &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    val colorScheme = when {
+        dynamicEnabled -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         stylePreset == AppStylePreset.EXPRESSIVE_VIOLET -> {
             if (darkTheme) buildExpressiveVioletDarkScheme() else buildExpressiveVioletLightScheme()
         }
+        stylePreset == AppStylePreset.GOOGLE -> {
+            if (darkTheme) buildAccentDarkScheme(GoogleBlueDark, RamBlueContainerDark)
+            else buildAccentLightScheme(GoogleBlueLight, RamBlueContainerLight)
+        }
         stylePreset == AppStylePreset.CYBER -> {
-            if (darkTheme) buildDarkColorScheme(CyberCyanDark, Color(0xFF0C4A6E))
-            else buildLightColorScheme(CyberCyanLight, Color(0xFFE0F2FE))
+            if (darkTheme) buildAccentDarkScheme(CyberCyanDark, Color(0xFF0C4A6E))
+            else buildAccentLightScheme(CyberCyanLight, Color(0xFFE0F2FE))
         }
         stylePreset == AppStylePreset.EMERALD -> {
-            if (darkTheme) buildDarkColorScheme(EmeraldPrimaryDark, Color(0xFF064E3B))
-            else buildLightColorScheme(EmeraldPrimaryLight, Color(0xFFD1FAE5))
+            if (darkTheme) buildAccentDarkScheme(EmeraldPrimaryDark, Color(0xFF064E3B))
+            else buildAccentLightScheme(EmeraldPrimaryLight, Color(0xFFD1FAE5))
         }
         else -> {
-            if (darkTheme) buildDarkColorScheme(GoogleBlueDark, RamBlueContainerDark)
-            else buildLightColorScheme(GoogleBlueLight, RamBlueContainerLight)
+            if (darkTheme) buildSignalRedDarkScheme() else buildSignalRedLightScheme()
         }
-    }
-
-    val colorScheme = if (designMode == AppDesignMode.MINIMALIST) {
-        baseScheme.asTrueMinimalist(darkTheme)
-    } else {
-        baseScheme
     }
 
     val diagnosticColors = if (darkTheme) {
@@ -278,14 +292,14 @@ fun AppAnalysisTheme(
     }
 
     val typography = when (designMode) {
-        AppDesignMode.MAXIMALIST -> ExpressiveTypography
-        AppDesignMode.MINIMALIST -> MinimalistTypography
+        AppDesignMode.LIQUID_GLASS -> ExpressiveTypography
+        AppDesignMode.EXPRESSIVE -> ExpressiveTypography
         AppDesignMode.LEGACY -> LegacyTypography
     }
 
     val shapes = when (designMode) {
-        AppDesignMode.MAXIMALIST -> ExpressiveShapes
-        AppDesignMode.MINIMALIST -> MinimalistShapes
+        AppDesignMode.LIQUID_GLASS -> LiquidGlassShapes
+        AppDesignMode.EXPRESSIVE -> ExpressiveShapes
         AppDesignMode.LEGACY -> LegacyShapes
     }
 
@@ -296,6 +310,7 @@ fun AppAnalysisTheme(
         LocalAppDesignMode provides designMode,
         LocalTelemetryMonoFont provides monoFont,
         LocalReduceMotion provides reduceMotion,
+        LocalGlassQualityTier provides glassTier,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

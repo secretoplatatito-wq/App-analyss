@@ -1,6 +1,9 @@
 package com.example.data
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
@@ -51,13 +54,22 @@ class SettingsStore(private val context: Context) {
             prefs[KEY_OVERLAY_HUD] = settings.overlayHudEnabled
             prefs[KEY_LIVE_NOTIFICATION] = settings.liveNotificationEnabled
             prefs[KEY_PROTECTED_PKGS] = settings.protectedPackages
+            prefs[KEY_GYRO_3D] = settings.gyro3DEnabled
+            prefs[KEY_REDUCE_MOTION] = settings.reduceMotion
+            prefs[KEY_DYNAMIC_COLOR] = settings.useDynamicColor
+            prefs[KEY_ADAPTIVE_QUALITY] = settings.adaptiveQualityEnabled
+            prefs[KEY_HAS_SEEN_INTRO] = settings.hasSeenIntro
         }
     }
 
     private fun mapPreferences(prefs: Preferences): DiagnosticSettings {
-        val design = prefs[KEY_DESIGN_MODE]?.let {
-            runCatching { AppDesignMode.valueOf(it) }.getOrNull()
-        } ?: AppDesignMode.MAXIMALIST
+        val rawDesign = prefs[KEY_DESIGN_MODE]
+        val design = when (rawDesign) {
+            "MAXIMALIST" -> AppDesignMode.LIQUID_GLASS
+            "MINIMALIST" -> AppDesignMode.EXPRESSIVE
+            null -> resolveDefaultDesignMode(context)
+            else -> runCatching { AppDesignMode.valueOf(rawDesign) }.getOrElse { resolveDefaultDesignMode(context) }
+        }
 
         val theme = prefs[KEY_THEME]?.let {
             runCatching { ThemeMode.valueOf(it) }.getOrNull()
@@ -65,7 +77,7 @@ class SettingsStore(private val context: Context) {
 
         val style = prefs[KEY_STYLE]?.let {
             runCatching { AppStylePreset.valueOf(it) }.getOrNull()
-        } ?: AppStylePreset.EXPRESSIVE_VIOLET
+        } ?: AppStylePreset.SIGNAL_RED
 
         return DiagnosticSettings(
             designMode = design,
@@ -79,6 +91,11 @@ class SettingsStore(private val context: Context) {
             overlayHudEnabled = prefs[KEY_OVERLAY_HUD] ?: false,
             liveNotificationEnabled = prefs[KEY_LIVE_NOTIFICATION] ?: false,
             protectedPackages = prefs[KEY_PROTECTED_PKGS] ?: emptySet(),
+            gyro3DEnabled = prefs[KEY_GYRO_3D] ?: true,
+            reduceMotion = prefs[KEY_REDUCE_MOTION] ?: false,
+            useDynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
+            adaptiveQualityEnabled = prefs[KEY_ADAPTIVE_QUALITY] ?: true,
+            hasSeenIntro = prefs[KEY_HAS_SEEN_INTRO] ?: false,
         )
     }
 
@@ -94,5 +111,32 @@ class SettingsStore(private val context: Context) {
         private val KEY_OVERLAY_HUD = booleanPreferencesKey("overlay_hud_enabled")
         private val KEY_LIVE_NOTIFICATION = booleanPreferencesKey("live_notification_enabled")
         private val KEY_PROTECTED_PKGS = stringSetPreferencesKey("protected_pkgs")
+        private val KEY_GYRO_3D = booleanPreferencesKey("gyro_3d_enabled")
+        private val KEY_REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
+        private val KEY_ADAPTIVE_QUALITY = booleanPreferencesKey("adaptive_quality_enabled")
+        private val KEY_HAS_SEEN_INTRO = booleanPreferencesKey("has_seen_intro")
+
+        fun resolveDefaultDesignMode(context: Context): AppDesignMode {
+            val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            return resolveAutoDesignMode(
+                sdkInt = Build.VERSION.SDK_INT,
+                isLowRamDevice = activityManager?.isLowRamDevice == true,
+                isPowerSaveMode = powerManager?.isPowerSaveMode == true,
+            )
+        }
+
+        fun resolveAutoDesignMode(
+            sdkInt: Int,
+            isLowRamDevice: Boolean,
+            isPowerSaveMode: Boolean,
+        ): AppDesignMode {
+            return if (sdkInt < Build.VERSION_CODES.S || isLowRamDevice || isPowerSaveMode) {
+                AppDesignMode.LEGACY
+            } else {
+                AppDesignMode.LIQUID_GLASS
+            }
+        }
     }
 }
