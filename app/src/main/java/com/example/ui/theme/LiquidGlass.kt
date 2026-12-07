@@ -44,10 +44,10 @@ val LocalGlassAmbientBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 /**
  * Ambient backdrop powered by Kyant0/AndroidLiquidGlass (`com.kyant.backdrop`).
- * Respects GlassQualityTier:
- * - FULL_REFRACTION (API 33+): GPU backdrop registration + subtle telemetry grid + accent light
- * - FROSTED_ONLY (API 31-32): GPU backdrop blur without lens shader
- * - LEGACY_FLAT (API < 31, low-RAM, power save, EXPRESSIVE, LEGACY): Solid neutral 60% surface, zero shaders
+ * Respects GlassQualityTier and AppDesignMode:
+ * - LIQUID_GLASS (API 33+): GPU backdrop registration + studio hairline grid + gyro accent light
+ * - LIQUID_GLASS (API 31-32): GPU backdrop frosted blur without lens shader
+ * - MINIMALIST / LEGACY / fallback: Solid clean background, zero shaders
  */
 @Composable
 fun GlassAmbientBackdrop(
@@ -73,7 +73,6 @@ fun GlassAmbientBackdrop(
                     val shiftX = gyroTilt.normalizedX * size.width * 0.08f
                     val shiftY = gyroTilt.normalizedY * size.height * 0.06f
 
-                    // Subtle studio sheen + single accent glow for glass refraction contrast
                     val accentOrb = colorScheme.primary
                     drawCircle(
                         brush = Brush.radialGradient(
@@ -103,7 +102,6 @@ fun GlassAmbientBackdrop(
                         radius = size.minDimension * 0.65f,
                     )
 
-                    // Subtle studio hairline grid so lens distortion is crisply legible under floating bars
                     val lineStep = 56.dp.toPx()
                     val gridColor = (if (isDark) Color.White else Color.Black)
                         .copy(alpha = if (isDark) 0.032f else 0.035f)
@@ -149,10 +147,6 @@ fun GlassAmbientBackdrop(
     }
 }
 
-/**
- * Floating Liquid Glass bar modifier (reserved for at most 3 concurrent visible glass surfaces:
- * Top Bar, Bottom Floating Pill, and active Overlay/Batch Dock).
- */
 @Composable
 fun Modifier.liquidGlassFloatingSurface(
     backdrop: Backdrop?,
@@ -164,11 +158,14 @@ fun Modifier.liquidGlassFloatingSurface(
 ): Modifier {
     val tier = LocalGlassQualityTier.current
     val gyroTilt = LocalGyroTilt.current
+    val blurMultiplier = LocalGlassBlurIntensity.current
+    val opacityScale = LocalGlassSurfaceOpacity.current
+    val adjustedTint = surfaceTint.copy(alpha = (surfaceTint.alpha * (opacityScale / 0.72f)).coerceIn(0.28f, 0.96f))
 
     if (backdrop == null || tier == GlassQualityTier.LEGACY_FLAT) {
         return this
             .clip(shape)
-            .background(surfaceTint)
+            .background(adjustedTint)
             .border(
                 BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                 shape,
@@ -180,7 +177,7 @@ fun Modifier.liquidGlassFloatingSurface(
         shape = { shape },
         effects = {
             vibrancy()
-            blur(blurRadiusDp.toPx())
+            blur((blurRadiusDp * blurMultiplier).toPx())
             if (tier == GlassQualityTier.FULL_REFRACTION) {
                 lens(
                     refractionHeight = refractionHeightDp.toPx(),
@@ -196,16 +193,15 @@ fun Modifier.liquidGlassFloatingSurface(
             )
         },
         shadow = { Shadow.Default },
-        onDrawSurface = { drawRect(surfaceTint) },
+        onDrawSurface = { drawRect(adjustedTint) },
     )
 }
 
 /**
- * Adaptive diagnostic container across the 3 experiences:
- * - LIQUID_GLASS: Lightweight translucent card with gyro specular rim border by default
- *   (or full `drawBackdrop` only when `useLiveGlassBackdrop = true` for hero surfaces, staying <= 3 total).
- * - EXPRESSIVE: Rounded M3 Expressive surface with clean elevation & crisp border.
- * - LEGACY: Flat Material 3 card, zero blur, zero shaders, minimal memory footprint.
+ * Adaptive diagnostic container across the 3 distinct design experiences:
+ * - LIQUID_GLASS: Translucent glass surface with specular gyro rim highlight or live refraction.
+ * - MINIMALIST: Flat studio card with hairline 1.dp outline, generous clarity, zero blur/shadows.
+ * - LEGACY: Classic v1.0 Material 3 card with legacy corner radius and zero shaders.
  */
 @Composable
 fun AdaptiveDiagnosticCard(
@@ -223,15 +219,17 @@ fun AdaptiveDiagnosticCard(
     val isDark = colorScheme.surface.luminanceApprox() < 0.5f
     val ambientBackdrop = LocalGlassAmbientBackdrop.current
     val gyroTilt = LocalGyroTilt.current
+    val opacityPref = LocalGlassSurfaceOpacity.current
+    val blurMultiplier = LocalGlassBlurIntensity.current
 
     when (designMode) {
         AppDesignMode.LIQUID_GLASS -> {
             val shape = RoundedCornerShape(maximalistRadius)
             val surfaceTint = when {
-                isHighlighted -> colorScheme.primaryContainer.copy(alpha = if (isDark) 0.56f else 0.72f)
+                isHighlighted -> colorScheme.primaryContainer.copy(alpha = (opacityPref * 0.85f).coerceIn(0.40f, 0.86f))
                 accentTint != null -> accentTint.copy(alpha = if (isDark) 0.24f else 0.18f)
-                isDark -> colorScheme.surfaceContainerLow.copy(alpha = 0.74f)
-                else -> Color.White.copy(alpha = 0.84f)
+                isDark -> colorScheme.surfaceContainerLow.copy(alpha = opacityPref.coerceIn(0.45f, 0.92f))
+                else -> Color.White.copy(alpha = (opacityPref + 0.12f).coerceIn(0.55f, 0.94f))
             }
 
             if (useLiveGlassBackdrop && ambientBackdrop != null && glassTier != GlassQualityTier.LEGACY_FLAT) {
@@ -243,7 +241,7 @@ fun AdaptiveDiagnosticCard(
                             shape = { shape },
                             effects = {
                                 vibrancy()
-                                blur(16.dp.toPx())
+                                blur((16.dp * blurMultiplier).toPx())
                                 if (glassTier == GlassQualityTier.FULL_REFRACTION) {
                                     lens(
                                         refractionHeight = 10.dp.toPx(),
@@ -286,20 +284,28 @@ fun AdaptiveDiagnosticCard(
             }
         }
 
-        AppDesignMode.EXPRESSIVE -> {
-            val shape = RoundedCornerShape(maximalistRadius + 4.dp)
+        AppDesignMode.MINIMALIST -> {
+            val shape = RoundedCornerShape(12.dp)
             val container = when {
-                isHighlighted -> colorScheme.primaryContainer.copy(alpha = 0.58f)
-                accentTint != null -> accentTint.copy(alpha = 0.28f)
-                else -> colorScheme.surfaceContainerLow
+                isHighlighted -> colorScheme.primaryContainer.copy(alpha = 0.32f)
+                accentTint != null -> accentTint.copy(alpha = 0.22f)
+                isDark -> colorScheme.surfaceContainerLow
+                else -> colorScheme.surfaceContainerLowest
             }
-            Card(
-                colors = CardDefaults.cardColors(containerColor = container),
-                shape = shape,
-                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.35f)),
-                modifier = modifier.fillMaxWidth(),
-                content = content,
-            )
+            val borderColor = if (isHighlighted) {
+                colorScheme.primary.copy(alpha = 0.65f)
+            } else {
+                colorScheme.outline.copy(alpha = if (isDark) 0.32f else 0.26f)
+            }
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(container)
+                    .border(BorderStroke(1.dp, borderColor), shape),
+            ) {
+                Column(content = content)
+            }
         }
 
         AppDesignMode.LEGACY -> {

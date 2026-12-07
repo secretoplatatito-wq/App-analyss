@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -66,13 +66,20 @@ import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.toPath
+import com.example.model.ActiveDiagnosticAlert
 import com.example.model.AppDesignMode
 import com.example.model.AppMetricEntry
 import com.example.model.BatteryHealthInfo
+import com.example.model.DashboardCardId
+import com.example.model.DashboardDensity
+import com.example.model.MonitoringProfile
+import com.example.model.OsThermalLevel
 import com.example.model.SystemTelemetry
 import com.example.ui.glass.LiquidToggle
+import com.example.ui.motion.AppMotionSystem
 import com.example.ui.motion.GyroDepthLayer
 import com.example.ui.motion.LocalGyroTilt
+import com.example.ui.motion.LocalMotionConfig
 import com.example.ui.motion.gyro3dLayer
 import com.example.ui.theme.AdaptiveDiagnosticCard
 import com.example.ui.theme.LocalAppDesignMode
@@ -87,17 +94,26 @@ import java.util.Locale
 fun DiagnosticsDashboardScreen(
     telemetry: SystemTelemetry,
     allApps: List<AppMetricEntry>,
+    activeAlerts: List<ActiveDiagnosticAlert>,
     speedHistoryDownKbps: List<Float>,
     speedHistoryUpKbps: List<Float>,
     tempHistoryCelsius: List<Float>,
+    batteryHistoryPercent: List<Float>,
+    dashboardOrder: List<DashboardCardId>,
+    hiddenCards: Set<DashboardCardId>,
+    dashboardDensity: DashboardDensity,
+    monitoringProfile: MonitoringProfile,
     isTestingPing: Boolean,
     useFahrenheit: Boolean,
     overlayHudEnabled: Boolean,
     liveNotificationEnabled: Boolean,
+    onDismissAlert: (String) -> Unit,
+    onSelectMonitoringProfile: (MonitoringProfile) -> Unit,
     onToggleOverlayHud: (Boolean) -> Unit,
     onToggleLiveNotification: (Boolean) -> Unit,
     onRunLatencyTest: () -> Unit,
     onExportReport: () -> Unit,
+    onInspectStorageApps: () -> Unit,
     topBarExtraPadding: Dp = 0.dp,
     bottomBarExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -109,6 +125,10 @@ fun DiagnosticsDashboardScreen(
     val topStorage = allApps.maxByOrNull { it.totalStorageBytes }
     val topBattery = allApps.maxByOrNull { it.batterySharePercent }
 
+    val visibleCards = remember(dashboardOrder, hiddenCards) {
+        dashboardOrder.filter { it !in hiddenCards }
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -119,113 +139,153 @@ fun DiagnosticsDashboardScreen(
             top = 12.dp + topBarExtraPadding,
             bottom = 16.dp + bottomBarExtraPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(dashboardDensity.spacingDp.dp),
     ) {
-        // 0. Hero 3D Gyro Pressure & CPU Gauges + Expressive Morph Badge
-        item(key = "pressure_gauges") {
-            SystemPressureOverviewCard(
-                telemetry = telemetry,
-                onExportReport = onExportReport,
-            )
-        }
-
-        // 1. Real-Time FPS & Overlay HUD + Live Notification Controls
-        item(key = "fps_hud") {
-            FpsAndOverlayHudCard(
-                telemetry = telemetry,
-                overlayHudEnabled = overlayHudEnabled,
-                liveNotificationEnabled = liveNotificationEnabled,
-                onToggleOverlayHud = onToggleOverlayHud,
-                onToggleLiveNotification = onToggleLiveNotification,
-            )
-        }
-
-        // 2. Battery Health Card (Capacity % + Cycle Count + Wattage)
-        item(key = "battery_health") {
-            BatteryHealthCard(
-                battery = telemetry.batteryHealth,
-                useFahrenheit = useFahrenheit,
-            )
-        }
-
-        // 3. Thermal & Temperature Zones Card + Trend Sparkline
-        item(key = "thermal_zones") {
-            ThermalDiagnosticsCard(
-                telemetry = telemetry,
-                tempHistory = tempHistoryCelsius,
-                useFahrenheit = useFahrenheit,
-            )
-        }
-
-        // 4. Real-Time Internet Speed, Signal & Interactive Ping Test
-        item(key = "network_speed") {
-            NetworkSpeedCard(
-                telemetry = telemetry,
-                downHistory = speedHistoryDownKbps,
-                upHistory = speedHistoryUpKbps,
-                isTestingPing = isTestingPing,
-                onRunLatencyTest = onRunLatencyTest,
-            )
-        }
-
-        // 5. Top Resource Consumers Summary
-        item(key = "top_consumers") {
-            AdaptiveDiagnosticCard(
-                legacyShape = RoundedCornerShape(16.dp),
-                maximalistRadius = 22.dp,
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "Top Resource Consumers",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-
-                    TopConsumerRow(
-                        icon = Icons.Rounded.Memory,
-                        category = "Highest RAM",
-                        appName = topRam?.takeIf { it.ramBytes > 0L }?.appName ?: (allApps.firstOrNull { it.isActive }?.appName ?: "None active"),
-                        metric = topRam?.takeIf { it.ramBytes > 0L }?.let {
-                            "${Formatters.formatBytes(it.ramBytes)} (${Formatters.formatPercent(it.ramPercent)})"
-                        } ?: "Protected (Non-Root)",
-                        accent = diagColors.ram,
-                    )
-                    TopConsumerRow(
-                        icon = Icons.Rounded.NetworkCheck,
-                        category = "Highest Internet",
-                        appName = topNet?.appName ?: "No data recorded",
-                        metric = topNet?.let {
-                            if (it.isUsingInternet) Formatters.formatSpeed(it.netSpeedBytesPerSec)
-                            else Formatters.formatBytes(it.totalDataBytes)
-                        } ?: "—",
-                        accent = diagColors.internet,
-                    )
-                    TopConsumerRow(
-                        icon = Icons.Rounded.CleaningServices,
-                        category = "Highest Cache",
-                        appName = topCache?.takeIf { it.cacheBytes > 0L }?.appName ?: "Grant Usage Access / Root",
-                        metric = topCache?.takeIf { it.cacheBytes > 0L }?.let { Formatters.formatBytes(it.cacheBytes) } ?: "—",
-                        accent = diagColors.cache,
-                    )
-                    TopConsumerRow(
-                        icon = Icons.Rounded.Storage,
-                        category = "Highest Storage",
-                        appName = topStorage?.takeIf { it.totalStorageBytes > 0L }?.appName ?: "Grant Usage Access",
-                        metric = topStorage?.takeIf { it.totalStorageBytes > 0L }?.let { Formatters.formatBytes(it.totalStorageBytes) } ?: "—",
-                        accent = MaterialTheme.colorScheme.primary,
-                    )
-                    TopConsumerRow(
-                        icon = Icons.Rounded.BatteryStd,
-                        category = "Highest Battery",
-                        appName = topBattery?.takeIf { it.batterySharePercent > 0f }?.appName ?: "Requires Root BatteryStats",
-                        metric = topBattery?.takeIf { it.batterySharePercent > 0f }?.let { Formatters.formatPercent(it.batterySharePercent) } ?: "—",
-                        accent = diagColors.healthy,
-                    )
-                }
+        if (activeAlerts.isNotEmpty()) {
+            item(key = "smart_alerts") {
+                SmartDiagnosticAlertsBanner(
+                    alerts = activeAlerts,
+                    onDismissAlert = onDismissAlert,
+                )
             }
+        }
+
+        item(key = "monitoring_profile") {
+            MonitoringProfileStrip(
+                activeProfile = monitoringProfile,
+                onSelectProfile = onSelectMonitoringProfile,
+            )
+        }
+
+        items(
+            items = visibleCards,
+            key = { it.name },
+        ) { cardId ->
+            when (cardId) {
+                DashboardCardId.SYSTEM_HEALTH -> SystemPressureOverviewCard(
+                    telemetry = telemetry,
+                    onExportReport = onExportReport,
+                )
+
+                DashboardCardId.CPU_INTELLIGENCE -> CpuIntelligenceCard(
+                    telemetry = telemetry,
+                )
+
+                DashboardCardId.RAM_INTELLIGENCE -> RamIntelligenceCard(
+                    telemetry = telemetry,
+                )
+
+                DashboardCardId.FPS_HUD -> FpsAndOverlayHudCard(
+                    telemetry = telemetry,
+                    overlayHudEnabled = overlayHudEnabled,
+                    liveNotificationEnabled = liveNotificationEnabled,
+                    onToggleOverlayHud = onToggleOverlayHud,
+                    onToggleLiveNotification = onToggleLiveNotification,
+                )
+
+                DashboardCardId.BATTERY_HEALTH -> BatteryHealthCard(
+                    battery = telemetry.batteryHealth,
+                    batteryHistory = batteryHistoryPercent,
+                    useFahrenheit = useFahrenheit,
+                )
+
+                DashboardCardId.THERMAL_ZONES -> ThermalDiagnosticsCard(
+                    telemetry = telemetry,
+                    tempHistory = tempHistoryCelsius,
+                    useFahrenheit = useFahrenheit,
+                )
+
+                DashboardCardId.NETWORK_SPEED -> NetworkSpeedCard(
+                    telemetry = telemetry,
+                    downHistory = speedHistoryDownKbps,
+                    upHistory = speedHistoryUpKbps,
+                    isTestingPing = isTestingPing,
+                    onRunLatencyTest = onRunLatencyTest,
+                )
+
+                DashboardCardId.STORAGE_INTELLIGENCE -> StorageIntelligenceCard(
+                    telemetry = telemetry,
+                    onInspectTopStorage = onInspectStorageApps,
+                )
+
+                DashboardCardId.TOP_CONSUMERS -> TopConsumersSummaryCard(
+                    allApps = allApps,
+                    topRam = topRam,
+                    topNet = topNet,
+                    topCache = topCache,
+                    topStorage = topStorage,
+                    topBattery = topBattery,
+                    diagColors = diagColors,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopConsumersSummaryCard(
+    allApps: List<AppMetricEntry>,
+    topRam: AppMetricEntry?,
+    topNet: AppMetricEntry?,
+    topCache: AppMetricEntry?,
+    topStorage: AppMetricEntry?,
+    topBattery: AppMetricEntry?,
+    diagColors: com.example.ui.theme.DiagnosticColors,
+) {
+    AdaptiveDiagnosticCard(
+        legacyShape = RoundedCornerShape(16.dp),
+        maximalistRadius = 22.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Top Resource Consumers",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            TopConsumerRow(
+                icon = Icons.Rounded.Memory,
+                category = "Highest RAM",
+                appName = topRam?.takeIf { it.ramBytes > 0L }?.appName ?: (allApps.firstOrNull { it.isActive }?.appName ?: "None active"),
+                metric = topRam?.takeIf { it.ramBytes > 0L }?.let {
+                    "${Formatters.formatBytes(it.ramBytes)} (${Formatters.formatPercent(it.ramPercent)})"
+                } ?: "Protected (Standard)",
+                accent = diagColors.ram,
+            )
+            TopConsumerRow(
+                icon = Icons.Rounded.NetworkCheck,
+                category = "Highest Internet",
+                appName = topNet?.appName ?: "No data recorded",
+                metric = topNet?.let {
+                    if (it.isUsingInternet) Formatters.formatSpeed(it.netSpeedBytesPerSec)
+                    else Formatters.formatBytes(it.totalDataBytes)
+                } ?: "—",
+                accent = diagColors.internet,
+            )
+            TopConsumerRow(
+                icon = Icons.Rounded.CleaningServices,
+                category = "Highest Cache",
+                appName = topCache?.takeIf { it.cacheBytes > 0L }?.appName ?: "Grant Usage Access / Root",
+                metric = topCache?.takeIf { it.cacheBytes > 0L }?.let { Formatters.formatBytes(it.cacheBytes) } ?: "—",
+                accent = diagColors.cache,
+            )
+            TopConsumerRow(
+                icon = Icons.Rounded.Storage,
+                category = "Highest Storage",
+                appName = topStorage?.takeIf { it.totalStorageBytes > 0L }?.appName ?: "Grant Usage Access",
+                metric = topStorage?.takeIf { it.totalStorageBytes > 0L }?.let { Formatters.formatBytes(it.totalStorageBytes) } ?: "—",
+                accent = MaterialTheme.colorScheme.primary,
+            )
+            TopConsumerRow(
+                icon = Icons.Rounded.BatteryStd,
+                category = "Highest Battery",
+                appName = topBattery?.takeIf { it.batterySharePercent > 0f }?.appName ?: "Connect Shizuku / Root",
+                metric = topBattery?.takeIf { it.batterySharePercent > 0f }?.let { Formatters.formatPercent(it.batterySharePercent) } ?: "—",
+                accent = diagColors.healthy,
+            )
         }
     }
 }
@@ -261,8 +321,9 @@ private fun SystemPressureOverviewCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    if (designMode == AppDesignMode.EXPRESSIVE) {
+                    if (designMode == AppDesignMode.LIQUID_GLASS) {
                         ExpressiveMorphBadge(
                             tint = MaterialTheme.colorScheme.primaryContainer,
                             reduceMotion = reduceMotion,
@@ -325,9 +386,6 @@ private fun SystemPressureOverviewCard(
     }
 }
 
-/**
- * M3 Expressive organic morphing badge driven by `androidx.graphics.shapes.Morph`.
- */
 @Composable
 private fun ExpressiveMorphBadge(
     tint: Color,
@@ -565,13 +623,13 @@ private fun RadialGauge(
     color: Color,
 ) {
     val designMode = LocalAppDesignMode.current
-    val reduceMotion = LocalReduceMotion.current
+    val motionConfig = LocalMotionConfig.current
     val monoFont = LocalTelemetryMonoFont.current
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
 
     val animatedPercent by animateFloatAsState(
         targetValue = percent.coerceIn(0f, 100f),
-        animationSpec = if (reduceMotion || designMode == AppDesignMode.LEGACY) tween(120) else spring(),
+        animationSpec = AppMotionSystem.gaugeSpring(motionConfig),
         label = "gauge_anim",
     )
 
@@ -619,11 +677,13 @@ private fun RadialGauge(
 @Composable
 private fun BatteryHealthCard(
     battery: BatteryHealthInfo,
+    batteryHistory: List<Float>,
     useFahrenheit: Boolean,
 ) {
     val diagColors = LocalDiagnosticColors.current
     val designMode = LocalAppDesignMode.current
     val monoFont = LocalTelemetryMonoFont.current
+    val sparkPath = remember { Path() }
 
     val displayHealthPct = battery.healthPercent ?: when (battery.healthLabel) {
         "Good" -> 100
@@ -661,7 +721,7 @@ private fun BatteryHealthCard(
                     )
                     Column {
                         Text(
-                            text = "Battery Health",
+                            text = "Battery Intelligence",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -701,6 +761,28 @@ private fun BatteryHealthCard(
                         fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
                         fontWeight = FontWeight.Bold,
                         color = healthColor,
+                    )
+                }
+            }
+
+            if (batteryHistory.size >= 2) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(32.dp),
+                ) {
+                    sparkPath.reset()
+                    val stepX = size.width / (batteryHistory.size - 1).coerceAtLeast(1)
+                    batteryHistory.forEachIndexed { idx, lvl ->
+                        val x = idx * stepX
+                        val norm = (lvl / 100f).coerceIn(0f, 1f)
+                        val y = size.height - norm * (size.height - 6f) - 3f
+                        if (idx == 0) sparkPath.moveTo(x, y) else sparkPath.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = sparkPath,
+                        color = healthColor,
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                     )
                 }
             }
@@ -760,8 +842,8 @@ private fun ThermalDiagnosticsCard(
 
     val primaryTemp = telemetry.cpuTempCelsius ?: telemetry.batteryHealth.temperatureCelsius
     val tempColor = when {
-        primaryTemp >= 45f -> diagColors.internet
-        primaryTemp >= 38f -> diagColors.cache
+        primaryTemp >= 45f || telemetry.osThermalLevel >= OsThermalLevel.SEVERE -> diagColors.internet
+        primaryTemp >= 38f || telemetry.osThermalLevel == OsThermalLevel.MODERATE -> diagColors.cache
         else -> diagColors.healthy
     }
     val sparkPath = remember { Path() }
@@ -789,11 +871,18 @@ private fun ThermalDiagnosticsCard(
                         contentDescription = null,
                         tint = tempColor,
                     )
-                    Text(
-                        text = "Phone & Thermal Sensors",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Column {
+                        Text(
+                            text = "Thermal Intelligence",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "OS Thermal State: ${telemetry.osThermalLevel.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 Text(
                     text = Formatters.formatTemperature(primaryTemp, useFahrenheit),
@@ -862,7 +951,7 @@ private fun ThermalDiagnosticsCard(
                 }
             } else {
                 Text(
-                    text = "Battery thermal sensor active: ${Formatters.formatTemperature(telemetry.batteryHealth.temperatureCelsius, useFahrenheit)}. Optional root unlocks SoC /sys/class/thermal zone telemetry.",
+                    text = "Battery thermal sensor active: ${Formatters.formatTemperature(telemetry.batteryHealth.temperatureCelsius, useFahrenheit)}. Connect Shizuku or Root for kernel /sys/class/thermal zone readings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -884,6 +973,7 @@ private fun NetworkSpeedCard(
     val monoFont = LocalTelemetryMonoFont.current
     val strokePath = remember { Path() }
     val areaPath = remember { Path() }
+    val wifi = telemetry.wifiDetails
 
     AdaptiveDiagnosticCard(
         legacyShape = RoundedCornerShape(16.dp),
@@ -911,16 +1001,18 @@ private fun NetworkSpeedCard(
                     )
                     Column {
                         Text(
-                            text = "Real-Time Internet Speed",
+                            text = "Network Intelligence",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             text = buildString {
-                                append("${telemetry.networkType} · ${telemetry.linkDownstreamKbps / 1000} Mbps")
-                                if (telemetry.signalStrengthDbm != null) {
-                                    append(" · ${telemetry.signalStrengthDbm} dBm")
-                                }
+                                append(telemetry.networkType)
+                                if (wifi.ssid != null) append(" (${wifi.ssid})")
+                                val speedMbps = wifi.linkSpeedMbps ?: (telemetry.linkDownstreamKbps / 1000)
+                                append(" · $speedMbps Mbps")
+                                if (wifi.frequencyMhz != null) append(" · ${wifi.frequencyMhz} MHz")
+                                if (telemetry.signalStrengthDbm != null) append(" · ${telemetry.signalStrengthDbm} dBm")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -952,13 +1044,13 @@ private fun NetworkSpeedCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatChip(
-                    label = "Download",
+                    label = "Device Download",
                     value = Formatters.formatSpeed(telemetry.downloadBytesPerSec),
                     valueColor = diagColors.internet,
                     modifier = Modifier.weight(1f),
                 )
                 StatChip(
-                    label = "Upload",
+                    label = "Device Upload",
                     value = Formatters.formatSpeed(telemetry.uploadBytesPerSec),
                     valueColor = diagColors.ram,
                     modifier = Modifier.weight(1f),
@@ -1025,7 +1117,12 @@ private fun NetworkSpeedCard(
             }
 
             Text(
-                text = "Session total: ↓ ${Formatters.formatBytes(telemetry.totalSessionRxBytes)} · ↑ ${Formatters.formatBytes(telemetry.totalSessionTxBytes)}",
+                text = "Device session: ↓ ${Formatters.formatBytes(telemetry.totalSessionRxBytes)} · ↑ ${Formatters.formatBytes(telemetry.totalSessionTxBytes)}" +
+                    if (telemetry.totalUidRxBytesEstimate > 0L) {
+                        " · App UIDs since boot: ↓ ${Formatters.formatBytes(telemetry.totalUidRxBytesEstimate)}"
+                    } else {
+                        ""
+                    },
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1047,10 +1144,10 @@ private fun StatChip(
     Surface(
         color = when (designMode) {
             AppDesignMode.LIQUID_GLASS -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f)
-            AppDesignMode.EXPRESSIVE -> MaterialTheme.colorScheme.surfaceContainerHigh
+            AppDesignMode.MINIMALIST -> MaterialTheme.colorScheme.surfaceContainerHigh
             AppDesignMode.LEGACY -> MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        shape = RoundedCornerShape(if (designMode == AppDesignMode.LEGACY) 10.dp else 16.dp),
+        shape = RoundedCornerShape(if (designMode == AppDesignMode.LEGACY) 10.dp else 14.dp),
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(10.dp)) {

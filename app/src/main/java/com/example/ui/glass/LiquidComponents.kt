@@ -927,7 +927,7 @@ fun GlasmioMotionDialog(
 
     val shape = when (designMode) {
         AppDesignMode.LIQUID_GLASS -> RoundedCornerShape(28.dp)
-        AppDesignMode.EXPRESSIVE -> RoundedCornerShape(32.dp)
+        AppDesignMode.MINIMALIST -> RoundedCornerShape(14.dp)
         AppDesignMode.LEGACY -> RoundedCornerShape(16.dp)
     }
     val isDark = !isSystemInDarkTheme()
@@ -937,7 +937,7 @@ fun GlasmioMotionDialog(
         } else {
             Color(0xFFFFFFFF).copy(alpha = 0.94f)
         }
-        AppDesignMode.EXPRESSIVE -> MaterialTheme.colorScheme.surfaceContainerHigh
+        AppDesignMode.MINIMALIST -> MaterialTheme.colorScheme.surface
         AppDesignMode.LEGACY -> MaterialTheme.colorScheme.surfaceContainerLow
     }
 
@@ -1022,12 +1022,12 @@ fun GlasmioMotionBottomSheet(
 
     val shape = when (designMode) {
         AppDesignMode.LIQUID_GLASS -> RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
-        AppDesignMode.EXPRESSIVE -> RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+        AppDesignMode.MINIMALIST -> RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
         AppDesignMode.LEGACY -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     }
     val sheetBg = when (designMode) {
         AppDesignMode.LIQUID_GLASS -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f)
-        AppDesignMode.EXPRESSIVE -> MaterialTheme.colorScheme.surfaceContainerLow
+        AppDesignMode.MINIMALIST -> MaterialTheme.colorScheme.surface
         AppDesignMode.LEGACY -> MaterialTheme.colorScheme.surface
     }
 

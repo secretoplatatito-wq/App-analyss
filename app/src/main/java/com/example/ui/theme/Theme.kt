@@ -24,9 +24,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.example.model.AppDesignMode
 import com.example.model.AppStylePreset
+import com.example.model.MotionProfile
 import com.example.ui.glass.GlassPerformanceGovernor
 import com.example.ui.glass.GlassQualityTier
 import com.example.ui.glass.LocalGlassQualityTier
+import com.example.ui.motion.LocalMotionConfig
+import com.example.ui.motion.MotionConfig
 
 data class DiagnosticColors(
     val ram: Color,
@@ -55,6 +58,8 @@ val LocalDiagnosticColors = staticCompositionLocalOf {
 val LocalAppDesignMode = staticCompositionLocalOf { AppDesignMode.LIQUID_GLASS }
 val LocalTelemetryMonoFont = staticCompositionLocalOf { TelemetryMonoFontFamily }
 val LocalReduceMotion = staticCompositionLocalOf { false }
+val LocalGlassSurfaceOpacity = staticCompositionLocalOf { 0.72f }
+val LocalGlassBlurIntensity = staticCompositionLocalOf { 1.0f }
 
 private val LiquidGlassShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
@@ -64,12 +69,12 @@ private val LiquidGlassShapes = Shapes(
     extraLarge = RoundedCornerShape(34.dp),
 )
 
-private val ExpressiveShapes = Shapes(
-    extraSmall = RoundedCornerShape(12.dp),
-    small = RoundedCornerShape(18.dp),
-    medium = RoundedCornerShape(24.dp),
-    large = RoundedCornerShape(30.dp),
-    extraLarge = RoundedCornerShape(36.dp),
+private val MinimalistShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(16.dp),
 )
 
 private val LegacyShapes = Shapes()
@@ -210,6 +215,10 @@ fun AppAnalysisTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     stylePreset: AppStylePreset = AppStylePreset.SIGNAL_RED,
     designMode: AppDesignMode = AppDesignMode.LIQUID_GLASS,
+    motionProfile: MotionProfile = MotionProfile.EXPRESSIVE,
+    animationIntensity: Float = 1.0f,
+    glassSurfaceOpacity: Float = 0.72f,
+    glassBlurIntensity: Float = 1.0f,
     userReduceMotion: Boolean = false,
     useDynamicColor: Boolean = false,
     fpsStepDown: Boolean = false,
@@ -293,17 +302,25 @@ fun AppAnalysisTheme(
 
     val typography = when (designMode) {
         AppDesignMode.LIQUID_GLASS -> ExpressiveTypography
-        AppDesignMode.EXPRESSIVE -> ExpressiveTypography
+        AppDesignMode.MINIMALIST -> MinimalistTypography
         AppDesignMode.LEGACY -> LegacyTypography
     }
 
     val shapes = when (designMode) {
         AppDesignMode.LIQUID_GLASS -> LiquidGlassShapes
-        AppDesignMode.EXPRESSIVE -> ExpressiveShapes
+        AppDesignMode.MINIMALIST -> MinimalistShapes
         AppDesignMode.LEGACY -> LegacyShapes
     }
 
     val monoFont = if (designMode == AppDesignMode.LEGACY) FontFamily.Monospace else TelemetryMonoFontFamily
+    val motionConfig = remember(motionProfile, animationIntensity, reduceMotion, designMode) {
+        MotionConfig(
+            profile = motionProfile,
+            intensity = animationIntensity,
+            reduceMotion = reduceMotion,
+            designMode = designMode,
+        )
+    }
 
     CompositionLocalProvider(
         LocalDiagnosticColors provides diagnosticColors,
@@ -311,6 +328,9 @@ fun AppAnalysisTheme(
         LocalTelemetryMonoFont provides monoFont,
         LocalReduceMotion provides reduceMotion,
         LocalGlassQualityTier provides glassTier,
+        LocalGlassSurfaceOpacity provides glassSurfaceOpacity.coerceIn(0.35f, 0.95f),
+        LocalGlassBlurIntensity provides glassBlurIntensity.coerceIn(0.4f, 1.5f),
+        LocalMotionConfig provides motionConfig,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

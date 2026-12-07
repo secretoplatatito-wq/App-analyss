@@ -97,7 +97,7 @@ fun AppDetailSheet(
                 val iconShape = RoundedCornerShape(
                     when (designMode) {
                         AppDesignMode.LIQUID_GLASS -> 18.dp
-                        AppDesignMode.EXPRESSIVE -> 20.dp
+                        AppDesignMode.MINIMALIST -> 10.dp
                         AppDesignMode.LEGACY -> 12.dp
                     },
                 )

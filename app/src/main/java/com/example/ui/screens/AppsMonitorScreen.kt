@@ -118,6 +118,7 @@ fun AppsMonitorScreen(
     compactMode: Boolean,
     useFahrenheit: Boolean,
     rootEnabled: Boolean,
+    shizukuEnabled: Boolean = true,
     isConnectingRoot: Boolean,
     isMultiSelectActive: Boolean,
     selectedPackages: Set<String>,
@@ -137,6 +138,7 @@ fun AppsMonitorScreen(
     onKillApp: (AppMetricEntry) -> Unit,
     onBatchAction: (BatchActionType) -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
+    onPlayTap: () -> Unit = {},
     topBarExtraPadding: Dp = 0.dp,
     bottomBarExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -148,7 +150,7 @@ fun AppsMonitorScreen(
     val diagColors = LocalDiagnosticColors.current
     val designMode = LocalAppDesignMode.current
     val isGlass = designMode == AppDesignMode.LIQUID_GLASS
-    val isExpressive = designMode == AppDesignMode.EXPRESSIVE
+    val isMinimalist = designMode == AppDesignMode.MINIMALIST
     val ambientBackdrop = LocalGlassAmbientBackdrop.current
     val isDark = isSystemInDarkTheme()
     val haptic = LocalHapticFeedback.current
@@ -167,20 +169,28 @@ fun AppsMonitorScreen(
             verticalArrangement = Arrangement.spacedBy(
                 when {
                     compactMode -> 8.dp
-                    isGlass || isExpressive -> 12.dp
+                    isGlass -> 12.dp
+                    isMinimalist -> 12.dp
                     else -> 10.dp
                 },
             ),
         ) {
-            // System Summary Strip + Connect Root + Quick RAM Boost
+            // System Summary Strip + Connect Root/Shizuku + Quick RAM Boost
             item(key = "telemetry_strip") {
                 CompactTelemetrySummaryCard(
                     telemetry = telemetry,
                     useFahrenheit = useFahrenheit,
                     rootEnabled = rootEnabled,
+                    shizukuEnabled = shizukuEnabled,
                     isConnectingRoot = isConnectingRoot,
-                    onConnectRoot = onConnectRoot,
-                    onQuickRamBoost = onQuickRamBoost,
+                    onConnectRoot = {
+                        onPlayTap()
+                        onConnectRoot()
+                    },
+                    onQuickRamBoost = {
+                        onPlayTap()
+                        onQuickRamBoost()
+                    },
                 )
             }
 
@@ -233,7 +243,7 @@ fun AppsMonitorScreen(
                     ) {
                         val fieldShape = when (designMode) {
                             AppDesignMode.LIQUID_GLASS -> RoundedCornerShape(24.dp)
-                            AppDesignMode.EXPRESSIVE -> RoundedCornerShape(28.dp)
+                            AppDesignMode.MINIMALIST -> RoundedCornerShape(12.dp)
                             AppDesignMode.LEGACY -> RoundedCornerShape(14.dp)
                         }
                         OutlinedTextField(
@@ -261,9 +271,10 @@ fun AppsMonitorScreen(
                                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f),
                                     unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
                                 )
-                                AppDesignMode.EXPRESSIVE -> OutlinedTextFieldDefaults.colors(
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                AppDesignMode.MINIMALIST -> OutlinedTextFieldDefaults.colors(
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
                                 )
                                 AppDesignMode.LEGACY -> OutlinedTextFieldDefaults.colors()
                             },
@@ -275,9 +286,14 @@ fun AppsMonitorScreen(
                         FilledTonalButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPlayTap()
                                 onToggleMultiSelect()
                             },
-                            shape = if (isGlass || isExpressive) RoundedCornerShape(22.dp) else ButtonDefaults.filledTonalShape,
+                            shape = when (designMode) {
+                                AppDesignMode.LIQUID_GLASS -> RoundedCornerShape(22.dp)
+                                AppDesignMode.MINIMALIST -> RoundedCornerShape(12.dp)
+                                AppDesignMode.LEGACY -> ButtonDefaults.filledTonalShape
+                            },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                             modifier = Modifier.testTag("toggle_multiselect_button"),
                         ) {
@@ -303,10 +319,15 @@ fun AppsMonitorScreen(
                                 selected = selected,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onPlayTap()
                                     onSortModeChange(mode)
                                 },
                                 label = { Text(mode.label) },
-                                shape = if (isGlass || isExpressive) RoundedCornerShape(20.dp) else FilterChipDefaults.shape,
+                                shape = when (designMode) {
+                                    AppDesignMode.LIQUID_GLASS -> RoundedCornerShape(20.dp)
+                                    AppDesignMode.MINIMALIST -> RoundedCornerShape(10.dp)
+                                    AppDesignMode.LEGACY -> FilterChipDefaults.shape
+                                },
                                 modifier = Modifier.testTag("filter_${mode.name.lowercase()}"),
                             )
                         }
@@ -488,10 +509,10 @@ fun AppsMonitorScreen(
                 }
             } else {
                 Surface(
-                    tonalElevation = if (isExpressive) 8.dp else 4.dp,
-                    shadowElevation = 6.dp,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = if (isExpressive) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) else RoundedCornerShape(0.dp),
+                    tonalElevation = if (isMinimalist) 0.dp else 4.dp,
+                    shadowElevation = if (isMinimalist) 0.dp else 6.dp,
+                    color = if (isMinimalist) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(0.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     BatchActionRow(diagColors = diagColors, onBatchAction = onBatchAction)
@@ -548,6 +569,7 @@ private fun CompactTelemetrySummaryCard(
     telemetry: SystemTelemetry,
     useFahrenheit: Boolean,
     rootEnabled: Boolean,
+    shizukuEnabled: Boolean,
     isConnectingRoot: Boolean,
     onConnectRoot: () -> Unit,
     onQuickRamBoost: () -> Unit,
@@ -572,6 +594,7 @@ private fun CompactTelemetrySummaryCard(
         else -> diagColors.internet
     }
     val isRootActive = rootEnabled && telemetry.isRootAvailable
+    val isShizukuActive = !isRootActive && shizukuEnabled && telemetry.shizukuStatus.isReady
 
     AdaptiveDiagnosticCard(
         legacyShape = RoundedCornerShape(16.dp),
@@ -623,7 +646,11 @@ private fun CompactTelemetrySummaryCard(
                     }
 
                     Surface(
-                        color = if (isRootActive) diagColors.healthyContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                        color = if (isRootActive || isShizukuActive) {
+                            diagColors.healthyContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                        },
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
@@ -641,7 +668,7 @@ private fun CompactTelemetrySummaryCard(
                                 Icon(
                                     imageVector = Icons.Rounded.Shield,
                                     contentDescription = "Connect to su root",
-                                    tint = if (isRootActive) diagColors.healthy else MaterialTheme.colorScheme.onPrimaryContainer,
+                                    tint = if (isRootActive || isShizukuActive) diagColors.healthy else MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(13.dp),
                                 )
                             }
@@ -649,11 +676,12 @@ private fun CompactTelemetrySummaryCard(
                                 text = when {
                                     isConnectingRoot -> "su..."
                                     isRootActive -> "ROOT"
+                                    isShizukuActive -> "SHIZUKU"
                                     else -> "Connect su"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isRootActive) diagColors.healthy else MaterialTheme.colorScheme.onPrimaryContainer,
+                                color = if (isRootActive || isShizukuActive) diagColors.healthy else MaterialTheme.colorScheme.onPrimaryContainer,
                             )
                         }
                     }
@@ -699,7 +727,7 @@ private fun CompactTelemetrySummaryCard(
                 }
             }
 
-            if (designMode == AppDesignMode.LIQUID_GLASS || designMode == AppDesignMode.EXPRESSIVE) {
+            if (designMode == AppDesignMode.LIQUID_GLASS) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -804,7 +832,7 @@ private fun AppProcessRowCard(
 
     val clipShape = when (designMode) {
         AppDesignMode.LIQUID_GLASS -> RoundedCornerShape(22.dp)
-        AppDesignMode.EXPRESSIVE -> RoundedCornerShape(26.dp)
+        AppDesignMode.MINIMALIST -> RoundedCornerShape(12.dp)
         AppDesignMode.LEGACY -> RoundedCornerShape(14.dp)
     }
 

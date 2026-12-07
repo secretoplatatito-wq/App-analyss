@@ -22,6 +22,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,9 +38,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,13 +93,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.FpsMonitor
 import com.example.model.AppDesignMode
 import com.example.model.NavTab
+import com.example.model.ReportFormat
+import com.example.model.SortFilterMode
 import com.example.model.ThemeMode
 import com.example.ui.components.AppAnalysisLogo
 import com.example.ui.components.DiagnosticConfirmationDialogs
 import com.example.ui.components.IntroMotionOverlay
+import com.example.ui.components.ReportExportDialog
 import com.example.ui.glass.LiquidBottomTab
 import com.example.ui.glass.LiquidBottomTabs
+import com.example.ui.motion.AppMotionSystem
 import com.example.ui.motion.LocalGyroTilt
+import com.example.ui.motion.LocalMotionConfig
 import com.example.ui.motion.rememberGyroTiltState
 import com.example.ui.screens.AboutSheet
 import com.example.ui.screens.AppDetailSheet
@@ -103,6 +112,7 @@ import com.example.ui.screens.AppsMonitorScreen
 import com.example.ui.screens.DeviceSpecsScreen
 import com.example.ui.screens.DiagnosticsDashboardScreen
 import com.example.ui.screens.SettingsSheet
+import com.example.ui.screens.SystemAndCapabilitiesScreen
 import com.example.ui.theme.AppAnalysisTheme
 import com.example.ui.theme.GlassAmbientBackdrop
 import com.example.ui.theme.LocalReduceMotion
@@ -111,7 +121,9 @@ import com.example.viewmodel.AppAnalysisViewModel
 import com.example.viewmodel.UiEffect
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -149,12 +161,51 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
         pendingNotificationAction = null
     }
 
+    val writeReportToUri: (Uri) -> Unit = { uri ->
+        val content = viewModel.buildFormattedReport()
+        coroutineScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(content.toByteArray(Charsets.UTF_8))
+                    } != null
+                }.getOrDefault(false)
+            }
+            viewModel.dismissReportExport()
+            viewModel.notifyMessage(
+                if (saved) "Diagnostic report saved to device storage" else "Failed to write report file",
+            )
+        }
+    }
+
+    val saveTextReportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri != null) writeReportToUri(uri)
+    }
+
+    val saveJsonReportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) writeReportToUri(uri)
+    }
+
     val openOverlaySettings = remember(context) {
         {
             val intent = Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:${context.packageName}"),
             ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }
+            Unit
+        }
+    }
+
+    val openUsageSettings = remember(context) {
+        {
+            val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             runCatching { context.startActivity(intent) }
@@ -209,6 +260,9 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     FpsMonitor.start()
+                    if (state.settings.shizukuEnabled) {
+                        viewModel.registerShizukuListeners()
+                    }
                     viewModel.startPolling()
                     if (state.settings.overlayHudEnabled || state.settings.liveNotificationEnabled) {
                         viewModel.syncOverlayService()
@@ -287,11 +341,16 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
         darkTheme = isDark,
         stylePreset = state.settings.stylePreset,
         designMode = designMode,
+        motionProfile = state.settings.motionProfile,
+        animationIntensity = state.settings.animationIntensity,
+        glassSurfaceOpacity = state.settings.glassSurfaceOpacity,
+        glassBlurIntensity = state.settings.glassBlurIntensity,
         userReduceMotion = state.settings.reduceMotion,
         useDynamicColor = state.settings.useDynamicColor,
         fpsStepDown = state.fpsStepDown,
     ) {
         val reduceMotion = LocalReduceMotion.current
+        val motionConfig = LocalMotionConfig.current
         val gyroEnabled = state.settings.gyro3DEnabled &&
             !reduceMotion &&
             designMode != AppDesignMode.LEGACY
@@ -306,7 +365,7 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                         AnimatedContent(
                             targetState = state.currentTab,
                             transitionSpec = {
-                                val duration = if (reduceMotion || designMode == AppDesignMode.LEGACY) 0 else 200
+                                val duration = AppMotionSystem.tabTransitionDurationMs(motionConfig)
                                 fadeIn(animationSpec = tween(duration)) togetherWith
                                     fadeOut(animationSpec = tween(duration))
                             },
@@ -323,6 +382,7 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                                     compactMode = state.settings.compactMode,
                                     useFahrenheit = state.settings.useFahrenheit,
                                     rootEnabled = state.settings.rootEnabled,
+                                    shizukuEnabled = state.settings.shizukuEnabled,
                                     isConnectingRoot = state.isConnectingRoot,
                                     isMultiSelectActive = state.isMultiSelectActive,
                                     selectedPackages = state.selectedPackages,
@@ -341,12 +401,8 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                                     onForceStopApp = viewModel::requestSingleForceStop,
                                     onKillApp = viewModel::requestSingleKill,
                                     onBatchAction = viewModel::requestBatchAction,
-                                    onOpenUsageAccessSettings = {
-                                        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        runCatching { context.startActivity(intent) }
-                                    },
+                                    onOpenUsageAccessSettings = openUsageSettings,
+                                    onPlayTap = viewModel::playUiTap,
                                     topBarExtraPadding = topExtra,
                                     bottomBarExtraPadding = bottomExtra,
                                     modifier = Modifier.fillMaxSize(),
@@ -355,17 +411,29 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                                 NavTab.DIAGNOSTICS -> DiagnosticsDashboardScreen(
                                     telemetry = state.telemetry,
                                     allApps = state.allApps,
+                                    activeAlerts = state.activeAlerts,
                                     speedHistoryDownKbps = state.speedHistoryDownKbps,
                                     speedHistoryUpKbps = state.speedHistoryUpKbps,
                                     tempHistoryCelsius = state.tempHistoryCelsius,
+                                    batteryHistoryPercent = state.batteryHistoryPercent,
+                                    dashboardOrder = state.settings.dashboardOrder,
+                                    hiddenCards = state.settings.hiddenDashboardCards,
+                                    dashboardDensity = state.settings.dashboardDensity,
+                                    monitoringProfile = state.settings.monitoringProfile,
                                     isTestingPing = state.isTestingPing,
                                     useFahrenheit = state.settings.useFahrenheit,
                                     overlayHudEnabled = state.settings.overlayHudEnabled,
                                     liveNotificationEnabled = state.settings.liveNotificationEnabled,
+                                    onDismissAlert = viewModel::dismissAlert,
+                                    onSelectMonitoringProfile = viewModel::selectMonitoringProfile,
                                     onToggleOverlayHud = handleToggleOverlayHud,
                                     onToggleLiveNotification = handleToggleLiveNotification,
                                     onRunLatencyTest = viewModel::runLatencyTest,
-                                    onExportReport = viewModel::shareDiagnosticReport,
+                                    onExportReport = viewModel::openReportExport,
+                                    onInspectStorageApps = {
+                                        viewModel.updateSortMode(SortFilterMode.STORAGE)
+                                        viewModel.selectTab(NavTab.APPS)
+                                    },
                                     topBarExtraPadding = topExtra,
                                     bottomBarExtraPadding = bottomExtra,
                                     modifier = Modifier.fillMaxSize(),
@@ -375,6 +443,34 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                                     specs = state.deviceSpecs,
                                     uptimeMs = state.telemetry.uptimeMs,
                                     isRootAvailable = state.telemetry.isRootAvailable,
+                                    shizukuStatus = state.telemetry.shizukuStatus,
+                                    topBarExtraPadding = topExtra,
+                                    bottomBarExtraPadding = bottomExtra,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+
+                                NavTab.SYSTEM -> SystemAndCapabilitiesScreen(
+                                    telemetry = state.telemetry,
+                                    capabilities = state.capabilityMatrix,
+                                    rootEnabled = state.settings.rootEnabled,
+                                    shizukuEnabled = state.settings.shizukuEnabled,
+                                    isConnectingRoot = state.isConnectingRoot,
+                                    onToggleRootEnabled = viewModel::updateRootEnabled,
+                                    onConnectRoot = viewModel::connectRootAccess,
+                                    onRecheckRoot = viewModel::recheckRoot,
+                                    onToggleShizukuEnabled = viewModel::updateShizukuEnabled,
+                                    onConnectShizuku = viewModel::connectShizuku,
+                                    onDisconnectShizuku = viewModel::disconnectShizuku,
+                                    onTrimAllCaches = viewModel::trimAllCachesWithPrivilege,
+                                    onCapabilityRemediation = { capId ->
+                                        when (capId) {
+                                            "usage_access" -> openUsageSettings()
+                                            "overlay_hud" -> openOverlaySettings()
+                                            "shizuku_bridge", "direct_force_stop" -> viewModel.connectShizuku()
+                                            "root_deep" -> viewModel.connectRootAccess()
+                                        }
+                                    },
+                                    onOpenExportReport = viewModel::openReportExport,
                                     topBarExtraPadding = topExtra,
                                     bottomBarExtraPadding = bottomExtra,
                                     modifier = Modifier.fillMaxSize(),
@@ -414,7 +510,6 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                                     .weight(1f)
                                     .fillMaxHeight(),
                             ) {
-                                // Backdrop source for floating top bar & floating capsule tabs
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -423,7 +518,6 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                                     renderTabContent(topBarExtra, bottomBarExtra)
                                 }
 
-                                // Floating Glass Top Bar (#1) with live vector lens-dial logo
                                 val topGlassTint = if (isDark) {
                                     MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.62f)
                                 } else {
@@ -457,11 +551,7 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                                         )
                                         Spacer(Modifier.width(10.dp))
                                         Text(
-                                            text = when (state.currentTab) {
-                                                NavTab.APPS -> stringResource(R.string.app_name)
-                                                NavTab.DIAGNOSTICS -> stringResource(R.string.nav_diagnostics)
-                                                NavTab.SPECS -> stringResource(R.string.nav_specs)
-                                            },
+                                            text = navTabTopBarTitle(state.currentTab),
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
@@ -469,19 +559,16 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                                         )
                                     }
                                     TopBarActionButtons(
-                                        onShare = { viewModel.shareDiagnosticReport() },
-                                        onRefresh = { viewModel.refreshNow() },
+                                        onShare = viewModel::openReportExport,
+                                        onRefresh = viewModel::refreshNow,
                                         onOpenSettings = { viewModel.setSettingsVisible(true) },
                                     )
                                 }
 
-                                // Floating LiquidBottomTabs Capsule Navigation (#2)
                                 if (!useNavRail) {
                                     LiquidBottomTabs(
                                         selectedTabIndex = { state.currentTab.ordinal },
-                                        onTabSelected = { idx ->
-                                            viewModel.selectTab(NavTab.entries[idx])
-                                        },
+                                        onTabSelected = { idx -> viewModel.selectTab(NavTab.entries[idx]) },
                                         backdrop = contentBackdrop,
                                         tabsCount = NavTab.entries.size,
                                         accentColor = MaterialTheme.colorScheme.primary,
@@ -524,53 +611,69 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                             }
                         }
                     } else {
+                        val isMinimalist = designMode == AppDesignMode.MINIMALIST
                         Scaffold(
                             containerColor = Color.Transparent,
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                             topBar = {
-                                TopAppBar(
-                                    title = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            AppAnalysisLogo(
-                                                size = 32.dp,
-                                                ramLoadFraction = usedRamFraction,
+                                Column {
+                                    TopAppBar(
+                                        title = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                AppAnalysisLogo(
+                                                    size = 32.dp,
+                                                    ramLoadFraction = usedRamFraction,
+                                                )
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    text = navTabTopBarTitle(state.currentTab),
+                                                    fontWeight = if (isMinimalist) FontWeight.Bold else FontWeight.SemiBold,
+                                                )
+                                            }
+                                        },
+                                        colors = TopAppBarDefaults.topAppBarColors(
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                        ),
+                                        actions = {
+                                            TopBarActionButtons(
+                                                onShare = viewModel::openReportExport,
+                                                onRefresh = viewModel::refreshNow,
+                                                onOpenSettings = { viewModel.setSettingsVisible(true) },
                                             )
-                                            Spacer(Modifier.width(10.dp))
-                                            Text(
-                                                text = when (state.currentTab) {
-                                                    NavTab.APPS -> stringResource(R.string.app_name)
-                                                    NavTab.DIAGNOSTICS -> stringResource(R.string.nav_diagnostics)
-                                                    NavTab.SPECS -> stringResource(R.string.nav_specs)
-                                                },
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
-                                    },
-                                    colors = TopAppBarDefaults.topAppBarColors(
-                                        containerColor = MaterialTheme.colorScheme.surface,
-                                    ),
-                                    actions = {
-                                        TopBarActionButtons(
-                                            onShare = { viewModel.shareDiagnosticReport() },
-                                            onRefresh = { viewModel.refreshNow() },
-                                            onOpenSettings = { viewModel.setSettingsVisible(true) },
+                                        },
+                                    )
+                                    if (isMinimalist) {
+                                        HorizontalDivider(
+                                            thickness = 1.dp,
+                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
                                         )
-                                    },
-                                )
+                                    }
+                                }
                             },
                             bottomBar = {
                                 if (!useNavRail) {
-                                    NavigationBar {
-                                        NavTab.entries.forEach { tab ->
-                                            val selected = state.currentTab == tab
-                                            NavigationBarItem(
-                                                selected = selected,
-                                                onClick = { viewModel.selectTab(tab) },
-                                                icon = { NavTabIcon(tab = tab, selected = selected) },
-                                                label = { Text(navTabTitle(tab)) },
-                                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
+                                    Column {
+                                        if (isMinimalist) {
+                                            HorizontalDivider(
+                                                thickness = 1.dp,
+                                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
                                             )
+                                        }
+                                        NavigationBar(
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            tonalElevation = if (isMinimalist) 0.dp else 3.dp,
+                                        ) {
+                                            NavTab.entries.forEach { tab ->
+                                                val selected = state.currentTab == tab
+                                                NavigationBarItem(
+                                                    selected = selected,
+                                                    onClick = { viewModel.selectTab(tab) },
+                                                    icon = { NavTabIcon(tab = tab, selected = selected) },
+                                                    label = { Text(navTabTitle(tab), maxLines = 1) },
+                                                    modifier = Modifier.testTag("nav_${tab.name.lowercase()}"),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -629,6 +732,8 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                         SettingsSheet(
                             settings = state.settings,
                             isRootAvailable = state.telemetry.isRootAvailable,
+                            shizukuStatus = state.telemetry.shizukuStatus,
+                            soundAssetStates = state.soundAssetStates,
                             isConnectingRoot = state.isConnectingRoot,
                             canDrawOverlays = Settings.canDrawOverlays(context),
                             appFootprintMb = state.telemetry.appFootprintMb,
@@ -643,11 +748,27 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                             onOpenOverlayPermission = openOverlaySettings,
                             onLiveNotificationChange = handleToggleLiveNotification,
                             onRootEnabledChange = viewModel::updateRootEnabled,
+                            onShizukuEnabledChange = viewModel::updateShizukuEnabled,
+                            onConnectShizuku = viewModel::connectShizuku,
+                            onOpenSystemHub = {
+                                viewModel.setSettingsVisible(false)
+                                viewModel.selectTab(NavTab.SYSTEM)
+                            },
                             onShowSystemAppsChange = viewModel::updateShowSystemApps,
                             onGyro3DEnabledChange = viewModel::updateGyro3DEnabled,
                             onReduceMotionChange = viewModel::updateReduceMotion,
                             onUseDynamicColorChange = viewModel::updateUseDynamicColor,
                             onAdaptiveQualityChange = viewModel::updateAdaptiveQualityEnabled,
+                            onMotionProfileChange = viewModel::updateMotionProfile,
+                            onAnimationIntensityChange = viewModel::updateAnimationIntensity,
+                            onGlassOpacityChange = viewModel::updateGlassOpacity,
+                            onGlassBlurChange = viewModel::updateGlassBlur,
+                            onDashboardDensityChange = viewModel::updateDashboardDensity,
+                            onMoveDashboardCard = viewModel::moveDashboardCard,
+                            onToggleDashboardCardVisible = viewModel::toggleDashboardCardVisible,
+                            onSoundSettingsChange = viewModel::updateSoundSettings,
+                            onMonitoringProfileChange = viewModel::selectMonitoringProfile,
+                            onAlertRulesChange = viewModel::updateAlertRules,
                             onReplayIntro = viewModel::replayIntro,
                             onOpenAbout = {
                                 viewModel.setSettingsVisible(false)
@@ -663,6 +784,32 @@ fun AppAnalysisRoot(viewModel: AppAnalysisViewModel) {
                             appFootprintMb = state.telemetry.appFootprintMb,
                             usedRamFraction = usedRamFraction,
                             onDismiss = { viewModel.setAboutVisible(false) },
+                        )
+                    }
+
+                    if (state.showReportExportDialog) {
+                        val preview = remember(
+                            state.reportExportConfig,
+                            state.telemetry.lastScanTimestampMs,
+                            state.deviceSpecs,
+                            state.settings.useFahrenheit,
+                        ) {
+                            viewModel.buildFormattedReport()
+                        }
+                        ReportExportDialog(
+                            config = state.reportExportConfig,
+                            previewText = preview,
+                            onConfigChange = viewModel::updateReportExportConfig,
+                            onDismiss = viewModel::dismissReportExport,
+                            onSaveToFile = {
+                                val ext = state.reportExportConfig.format.extension
+                                val fileName = "app-analysis-report-${System.currentTimeMillis()}.$ext"
+                                when (state.reportExportConfig.format) {
+                                    ReportFormat.TEXT -> saveTextReportLauncher.launch(fileName)
+                                    ReportFormat.JSON -> saveJsonReportLauncher.launch(fileName)
+                                }
+                            },
+                            onShareReport = viewModel::shareDiagnosticReport,
                         )
                     }
 
@@ -731,6 +878,7 @@ private fun NavTabIcon(tab: NavTab, selected: Boolean) {
         NavTab.APPS -> if (selected) Icons.Rounded.Memory else Icons.Outlined.Memory
         NavTab.DIAGNOSTICS -> if (selected) Icons.Rounded.Dashboard else Icons.Outlined.Dashboard
         NavTab.SPECS -> if (selected) Icons.Rounded.PhoneAndroid else Icons.Outlined.PhoneAndroid
+        NavTab.SYSTEM -> if (selected) Icons.Rounded.AdminPanelSettings else Icons.Outlined.AdminPanelSettings
     }
     Icon(imageVector = icon, contentDescription = navTabTitle(tab))
 }
@@ -740,4 +888,13 @@ private fun navTabTitle(tab: NavTab): String = when (tab) {
     NavTab.APPS -> stringResource(R.string.nav_processes)
     NavTab.DIAGNOSTICS -> stringResource(R.string.nav_diagnostics)
     NavTab.SPECS -> stringResource(R.string.nav_specs)
+    NavTab.SYSTEM -> stringResource(R.string.nav_capabilities)
+}
+
+@Composable
+private fun navTabTopBarTitle(tab: NavTab): String = when (tab) {
+    NavTab.APPS -> stringResource(R.string.app_name)
+    NavTab.DIAGNOSTICS -> stringResource(R.string.nav_diagnostics)
+    NavTab.SPECS -> stringResource(R.string.nav_specs)
+    NavTab.SYSTEM -> stringResource(R.string.nav_capabilities)
 }

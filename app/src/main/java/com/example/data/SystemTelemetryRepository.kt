@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
@@ -19,10 +18,13 @@ import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Debug
 import android.os.Environment
+import android.os.PowerManager
 import android.os.Process
 import android.os.StatFs
 import android.os.SystemClock
@@ -34,9 +36,16 @@ import android.view.WindowManager
 import com.example.model.AppMetricEntry
 import com.example.model.BatteryHealthInfo
 import com.example.model.CameraSpecInfo
+import com.example.model.CapabilityTier
+import com.example.model.CpuCoreInfo
 import com.example.model.DeviceSpecsInfo
+import com.example.model.OsThermalLevel
+import com.example.model.RamBreakdownInfo
+import com.example.model.ShizukuStatus
+import com.example.model.SystemCapabilityEntry
 import com.example.model.SystemTelemetry
 import com.example.model.ThermalZoneInfo
+import com.example.model.WifiDetailsInfo
 import com.example.util.Formatters
 import java.io.File
 import java.net.InetSocketAddress
@@ -54,6 +63,7 @@ sealed interface MaintenanceOutcome {
 class SystemTelemetryRepository(
     private val context: Context,
     private val rootExecutor: RootShellExecutor = RootShellExecutor(),
+    val shizukuManager: ShizukuManager = ShizukuManager(context),
 ) {
     private val packageManager = context.packageManager
     private val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -115,7 +125,7 @@ class SystemTelemetryRepository(
         val msg = when {
             granted -> "Connected to su root (uid=0)"
             rootExecutor.hasSuBinary() -> "su prompt denied or timed out — grant Root for App Analysis in Magisk / KernelSU / APatch"
-            else -> "No su binary detected on device — running in Standard non-root mode"
+            else -> "No su binary detected on device — running in Standard / Shizuku mode"
         }
         return granted to msg
     }
@@ -139,22 +149,29 @@ class SystemTelemetryRepository(
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    fun scanSystemAndApps(useRoot: Boolean, includeSystemApps: Boolean): Pair<SystemTelemetry, List<AppMetricEntry>> {
+    fun scanSystemAndApps(
+        useRoot: Boolean,
+        useShizuku: Boolean,
+        includeSystemApps: Boolean,
+    ): Pair<SystemTelemetry, List<AppMetricEntry>> {
         val rootAvailable = if (useRoot) checkRootStatus() else false
+        val shizukuStatus = shizukuManager.refreshStatus()
+        val shizukuActive = useShizuku && shizukuStatus.isReady
         val usageGranted = isUsageStatsPermissionGranted()
 
-        // 1. RAM Telemetry
+        // 1. RAM Telemetry + /proc/meminfo breakdown
         val memInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memInfo)
         val totalRam = memInfo.totalMem
         val freeRam = memInfo.availMem
+        val ramBreakdown = readRamBreakdown(rootAvailable, shizukuActive, totalRam, freeRam)
 
         // 2. Storage Telemetry
         val statFs = StatFs(Environment.getDataDirectory().path)
         val totalStorage = statFs.totalBytes
         val freeStorage = statFs.availableBytes
 
-        // 3. Real-Time Internet Speed
+        // 3. Real-Time Internet Speed (Total Device via TrafficStats)
         val nowMs = System.currentTimeMillis()
         val elapsedSec = ((nowMs - lastNetSampleTimeMs).coerceAtLeast(250L)) / 1000.0
         val currentTotalRx = TrafficStats.getTotalRxBytes().takeIf { it >= 0L } ?: lastTotalRx
@@ -165,19 +182,28 @@ class SystemTelemetryRepository(
         lastTotalTx = currentTotalTx
         lastNetSampleTimeMs = nowMs
 
-        val (netType, linkDownKbps, signalDbm) = readNetworkCapabilities()
+        val (netType, linkDownKbps, signalDbm, wifiDetails) = readNetworkCapabilities()
 
         // 4. Battery, Thermal & CPU Telemetry
         val batteryHealth = readBatteryHealth(rootAvailable)
-        val thermalZones = readThermalZones(rootAvailable)
+        val thermalZones = readThermalZones(rootAvailable, shizukuActive)
+        val osThermalLevel = readOsThermalLevel()
         val cpuTemp = thermalZones.firstOrNull {
             it.name.contains("cpu", ignoreCase = true) ||
                 it.name.contains("soc", ignoreCase = true) ||
                 it.name.contains("tsens", ignoreCase = true) ||
                 it.name.contains("ap", ignoreCase = true)
         }?.tempCelsius ?: thermalZones.maxOfOrNull { it.tempCelsius }
-        val cpuUsage = readCpuUsagePercent(rootAvailable)
-        val cpuLoadAvg = readCpuLoadAverage(rootAvailable)
+
+        val cpuUsage = readCpuUsagePercent(rootAvailable, shizukuActive)
+        val cpuLoadAvg = readCpuLoadAverage(rootAvailable, shizukuActive)
+        val cpuCores = readCpuCoreInfos()
+        val cpuGovernor = cpuCores.firstOrNull { it.governor != "Unknown" && it.governor != "Protected" }?.governor ?: "schedutil"
+        val cpuRestrictionNote = if (cpuUsage == null && !rootAvailable && !shizukuActive) {
+            "Android 8+ SELinux restricts /proc/stat & /proc/loadavg for non-privileged apps. Connect Shizuku or Root for exact % load; per-core clocks remain live when readable."
+        } else {
+            null
+        }
 
         // 5. Recent UsageStats (active apps when Usage Access granted)
         val usageLastTimeMap = HashMap<String, Long>()
@@ -200,10 +226,10 @@ class SystemTelemetryRepository(
             }
         }
 
-        // 6. Discover Apps (Launcher + Running + UsageStats + optional Root)
-        refreshAppMetaCacheIfNeeded(rootAvailable, usageLastTimeMap.keys)
+        // 6. Discover Apps
+        refreshAppMetaCacheIfNeeded(rootAvailable, shizukuActive, usageLastTimeMap.keys)
 
-        // 7. Per-App RAM (Root dumpsys meminfo or ActivityManager running processes)
+        // 7. Per-App RAM (Root -> Shizuku -> ActivityManager)
         val pidsByPkg = HashMap<String, MutableList<Int>>()
         val amRamKbByPkg = HashMap<String, Long>()
         val backgroundInactivePkgs = HashSet<String>()
@@ -236,21 +262,46 @@ class SystemTelemetryRepository(
             }
         }
 
-        val rootRamKbByPkg = if (rootAvailable) rootExecutor.readPerPackageRamKb() else emptyMap()
-        val ramKbByPkg = if (rootRamKbByPkg.isNotEmpty()) rootRamKbByPkg else amRamKbByPkg
+        val privilegedRamKbByPkg = when {
+            rootAvailable -> rootExecutor.readPerPackageRamKb()
+            shizukuActive -> shizukuManager.readPerPackageRamKb()
+            else -> emptyMap()
+        }
+        val ramKbByPkg = if (privilegedRamKbByPkg.isNotEmpty()) privilegedRamKbByPkg else amRamKbByPkg
 
-        // 8. Refresh StorageStats & NetworkStats every 12 seconds to stay ultra-lightweight
+        // 8. Refresh StorageStats & NetworkStats every 12 seconds
         if (usageGranted && (nowMs - lastStorageScanMs > 12_000L || storageStatsCache.isEmpty())) {
             lastStorageScanMs = nowMs
             refreshStorageStats(appMetaCache.keys)
             refresh24hNetworkStats()
         }
 
-        val batteryShareByUid = if (rootAvailable) rootExecutor.readBatteryShareByUid() else emptyMap()
+        val batteryShareByUid = when {
+            rootAvailable -> rootExecutor.readBatteryShareByUid()
+            shizukuActive -> shizukuManager.readBatteryShareByUid()
+            else -> emptyMap()
+        }
 
         // 9. Build AppMetricEntry list
+        var totalAppsStorageEst = 0L
+        var totalCacheEst = 0L
+        var totalUidRx = 0L
+        var totalUidTx = 0L
+        val countedUidsForNet = HashSet<Int>()
         val entries = ArrayList<AppMetricEntry>(appMetaCache.size)
+
         for (meta in appMetaCache.values) {
+            val storage = storageStatsCache[meta.packageName]
+            val appBytes = storage?.appBytes ?: 0L
+            val dataBytes = storage?.dataBytes ?: 0L
+            val cacheBytes = storage?.cacheBytes ?: if (meta.packageName == context.packageName) {
+                measureOwnCacheBytes()
+            } else {
+                0L
+            }
+            totalAppsStorageEst += appBytes + dataBytes
+            totalCacheEst += cacheBytes
+
             if (!includeSystemApps && meta.isSystemApp && meta.packageName != context.packageName) {
                 continue
             }
@@ -274,7 +325,6 @@ class SystemTelemetryRepository(
                 0f
             }
 
-            // Per-UID TrafficStats delta
             val uidRx = TrafficStats.getUidRxBytes(meta.uid)
             val uidTx = TrafficStats.getUidTxBytes(meta.uid)
             var uidRxRate = 0L
@@ -293,14 +343,9 @@ class SystemTelemetryRepository(
                 }
                 lastUidTxMap[meta.uid] = uidTx
             }
-
-            val storage = storageStatsCache[meta.packageName]
-            val appBytes = storage?.appBytes ?: 0L
-            val dataBytes = storage?.dataBytes ?: 0L
-            val cacheBytes = storage?.cacheBytes ?: if (meta.packageName == context.packageName) {
-                measureOwnCacheBytes()
-            } else {
-                0L
+            if (countedUidsForNet.add(meta.uid)) {
+                if (uidRx > 0L) totalUidRx += uidRx
+                if (uidTx > 0L) totalUidTx += uidTx
             }
 
             val totalNet24h = uidData24hCache[meta.uid] ?: (
@@ -317,7 +362,9 @@ class SystemTelemetryRepository(
                 impCode != null && impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE -> "Visible"
                 impCode != null && impCode >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED -> "Cached"
                 impCode != null -> "Background"
-                ramBytes > 0L -> "Active (Root)"
+                ramBytes > 0L && rootAvailable -> "Active (Root)"
+                ramBytes > 0L && shizukuActive -> "Active (Shizuku)"
+                ramBytes > 0L -> "Active"
                 isVeryRecent -> "Active"
                 recentlyUsedPkgs.contains(meta.packageName) -> "Recent"
                 else -> "Awake"
@@ -362,27 +409,38 @@ class SystemTelemetryRepository(
         val telemetry = SystemTelemetry(
             totalRamBytes = totalRam,
             freeRamBytes = freeRam,
+            ramBreakdown = ramBreakdown,
             totalStorageBytes = totalStorage,
             freeStorageBytes = freeStorage,
+            totalAppBytesEstimate = totalAppsStorageEst,
+            totalCacheBytesEstimate = totalCacheEst,
             downloadBytesPerSec = downBps,
             uploadBytesPerSec = upBps,
             totalSessionRxBytes = (currentTotalRx - baselineRx).coerceAtLeast(0L),
             totalSessionTxBytes = (currentTotalTx - baselineTx).coerceAtLeast(0L),
+            totalUidRxBytesEstimate = totalUidRx,
+            totalUidTxBytesEstimate = totalUidTx,
             networkType = netType,
             linkDownstreamKbps = linkDownKbps,
             signalStrengthDbm = signalDbm,
+            wifiDetails = wifiDetails,
             pingLatencyMs = lastPingLatencyMs,
             currentFps = fpsVal.coerceAtMost(targetHz.toInt().coerceAtLeast(60)),
             frameTimeMs = frameMs,
             targetRefreshRateHz = targetHz,
             cpuUsagePercent = cpuUsage,
             cpuLoadAverage = cpuLoadAvg,
+            cpuCores = cpuCores,
+            cpuGovernor = cpuGovernor,
+            cpuRestrictionNote = cpuRestrictionNote,
             uptimeMs = SystemClock.elapsedRealtime(),
             cpuTempCelsius = cpuTemp,
+            osThermalLevel = osThermalLevel,
             thermalZones = thermalZones,
             batteryHealth = batteryHealth,
             appFootprintMb = appFootprintMb,
             isRootAvailable = rootAvailable,
+            shizukuStatus = shizukuStatus,
             isUsageStatsGranted = usageGranted,
             canDrawOverlays = canOverlay,
             lastScanTimestampMs = nowMs,
@@ -390,6 +448,74 @@ class SystemTelemetryRepository(
 
         return telemetry to entries
     }
+
+    private fun readProcMeminfoRaw(rootAvailable: Boolean, shizukuActive: Boolean): String? {
+        val direct = runCatching {
+            File("/proc/meminfo").takeIf { it.canRead() }?.readText()
+        }.getOrNull()
+        if (!direct.isNullOrBlank()) return direct
+        if (rootAvailable) {
+            val rooted = rootExecutor.readProtectedFile("/proc/meminfo")
+            if (!rooted.isNullOrBlank()) return rooted
+        }
+        if (shizukuActive) {
+            val shizuku = shizukuManager.readMemInfo()
+            if (!shizuku.isNullOrBlank()) return shizuku
+        }
+        return null
+    }
+
+    private fun readRamBreakdown(
+        rootAvailable: Boolean,
+        shizukuActive: Boolean,
+        totalRam: Long,
+        freeRam: Long,
+    ): RamBreakdownInfo {
+        val raw = readProcMeminfoRaw(rootAvailable, shizukuActive).orEmpty()
+        return SystemTelemetryParsers.parseProcMeminfo(
+            raw = raw,
+            fallbackTotalBytes = totalRam,
+            fallbackAvailBytes = freeRam,
+        )
+    }
+
+    private fun readOsThermalLevel(): OsThermalLevel {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return OsThermalLevel.UNKNOWN
+        return runCatching {
+            SystemTelemetryParsers.mapOsThermalStatus(pm.currentThermalStatus)
+        }.getOrDefault(OsThermalLevel.UNKNOWN)
+    }
+
+    private fun readCpuCoreInfos(): List<CpuCoreInfo> {
+        val count = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        return (0 until count).map { core ->
+            val online = runCatching {
+                val f = File("/sys/devices/system/cpu/cpu$core/online")
+                if (!f.exists() || !f.canRead()) true else f.readText().trim() != "0"
+            }.getOrDefault(true)
+            val curMhz = readSysfsIntDirect("/sys/devices/system/cpu/cpu$core/cpufreq/scaling_cur_freq")?.div(1000)
+            val minMhz = readSysfsIntDirect("/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_min_freq")?.div(1000)
+            val maxMhz = readSysfsIntDirect("/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_max_freq")?.div(1000)
+            val gov = runCatching {
+                File("/sys/devices/system/cpu/cpu$core/cpufreq/scaling_governor")
+                    .takeIf { it.canRead() }?.readText()?.trim()
+            }.getOrNull() ?: "Protected"
+
+            CpuCoreInfo(
+                coreIndex = core,
+                isOnline = online,
+                curMhz = curMhz,
+                minMhz = minMhz,
+                maxMhz = maxMhz,
+                governor = gov,
+            )
+        }
+    }
+
+    private fun readSysfsIntDirect(path: String): Int? = runCatching {
+        val f = File(path)
+        if (f.canRead()) f.readText().trim().toIntOrNull() else null
+    }.getOrNull()
 
     private fun readDefaultRefreshRateHz(): Float {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -399,40 +525,41 @@ class SystemTelemetryRepository(
 
     private fun refreshAppMetaCacheIfNeeded(
         rootAvailable: Boolean,
+        shizukuActive: Boolean,
         usagePackages: Collection<String>,
     ) {
         val discoveredPackages = LinkedHashSet<String>()
 
         if (appMetaCache.isEmpty()) {
-            // Launcher-visible apps (works Android 11-17 with <queries>)
             val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             packageManager.queryIntentActivities(launcherIntent, 0).forEach { info ->
                 discoveredPackages.add(info.activityInfo.packageName)
             }
-            // Any MAIN activity packages
             packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN), 0).forEach { info ->
                 discoveredPackages.add(info.activityInfo.packageName)
             }
         }
 
-        // Running processes
         activityManager.runningAppProcesses.orEmpty().forEach { proc ->
             proc.pkgList?.forEach { discoveredPackages.add(it) }
         }
 
-        // UsageStats packages
         discoveredPackages.addAll(usagePackages)
-
-        // Always include self
         discoveredPackages.add(context.packageName)
 
-        // If rooted, also enumerate all installed packages via pm list packages
-        if (rootAvailable && appMetaCache.size < 40) {
-            val res = rootExecutor.execRoot("pm list packages", timeoutMs = 2500L)
-            if (res.success) {
-                res.output.lineSequence().forEach { line ->
-                    val pkg = line.removePrefix("package:").trim()
-                    if (pkg.isNotBlank()) discoveredPackages.add(pkg)
+        if (appMetaCache.size < 40) {
+            when {
+                rootAvailable -> {
+                    val res = rootExecutor.execRoot("pm list packages", timeoutMs = 2500L)
+                    if (res.success) {
+                        res.output.lineSequence().forEach { line ->
+                            val pkg = line.removePrefix("package:").trim()
+                            if (pkg.isNotBlank()) discoveredPackages.add(pkg)
+                        }
+                    }
+                }
+                shizukuActive -> {
+                    discoveredPackages.addAll(shizukuManager.listPackages())
                 }
             }
         }
@@ -471,7 +598,6 @@ class SystemTelemetryRepository(
     }
 
     private fun refreshStorageStats(packages: Collection<String>) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val ssm = context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager ?: return
         val userHandle = Process.myUserHandle()
         for (pkg in packages) {
@@ -516,11 +642,18 @@ class SystemTelemetryRepository(
         }
     }
 
-    private fun readNetworkCapabilities(): Triple<String, Int, Int?> {
+    private data class NetworkReadResult(
+        val type: String,
+        val linkDownKbps: Int,
+        val signalDbm: Int?,
+        val wifiDetails: WifiDetailsInfo,
+    )
+
+    private fun readNetworkCapabilities(): NetworkReadResult {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return Triple("Unknown", 0, null)
-        val network = cm.activeNetwork ?: return Triple("Offline", 0, null)
-        val caps = cm.getNetworkCapabilities(network) ?: return Triple("Offline", 0, null)
+            ?: return NetworkReadResult("Unknown", 0, null, WifiDetailsInfo())
+        val network = cm.activeNetwork ?: return NetworkReadResult("Offline", 0, null, WifiDetailsInfo())
+        val caps = cm.getNetworkCapabilities(network) ?: return NetworkReadResult("Offline", 0, null, WifiDetailsInfo())
         val type = when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
@@ -533,7 +666,40 @@ class SystemTelemetryRepository(
         } else {
             null
         }
-        return Triple(type, caps.linkDownstreamBandwidthKbps.coerceAtLeast(0), signalDbm)
+
+        val wifiInfo = if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            val fromCaps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                caps.transportInfo as? WifiInfo
+            } else {
+                null
+            }
+            val info = fromCaps ?: runCatching {
+                @Suppress("DEPRECATION")
+                (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.connectionInfo
+            }.getOrNull()
+            if (info != null) {
+                val cleanSsid = info.ssid
+                    ?.trim('"')
+                    ?.takeIf { it.isNotBlank() && !it.equals("<unknown ssid>", ignoreCase = true) }
+                WifiDetailsInfo(
+                    ssid = cleanSsid,
+                    linkSpeedMbps = info.linkSpeed.takeIf { it > 0 },
+                    frequencyMhz = info.frequency.takeIf { it > 0 },
+                    rssiDbm = info.rssi.takeIf { it in -127..-1 } ?: signalDbm,
+                )
+            } else {
+                WifiDetailsInfo(rssiDbm = signalDbm)
+            }
+        } else {
+            WifiDetailsInfo()
+        }
+
+        return NetworkReadResult(
+            type = type,
+            linkDownKbps = caps.linkDownstreamBandwidthKbps.coerceAtLeast(0),
+            signalDbm = signalDbm ?: wifiInfo.rssiDbm,
+            wifiDetails = wifiInfo,
+        )
     }
 
     fun measureNetworkLatencyMs(): Int? {
@@ -550,7 +716,7 @@ class SystemTelemetryRepository(
         return latency
     }
 
-    private fun readCpuUsagePercent(rootAvailable: Boolean): Float? {
+    private fun readCpuUsagePercent(rootAvailable: Boolean, shizukuActive: Boolean): Float? {
         val statLine = try {
             File("/proc/stat").takeIf { it.canRead() }?.bufferedReader()?.use { it.readLine() }
         } catch (_: Throwable) {
@@ -558,6 +724,8 @@ class SystemTelemetryRepository(
         } ?: if (rootAvailable) {
             rootExecutor.execRoot("head -n 1 /proc/stat", timeoutMs = 1000L).output
                 .takeIf { it.startsWith("cpu") }
+        } else if (shizukuActive) {
+            shizukuManager.readProcStatHead()
         } else {
             null
         }
@@ -576,7 +744,7 @@ class SystemTelemetryRepository(
         return (((diffTotal - diffIdle).toFloat() / diffTotal.toFloat()) * 100f).coerceIn(0f, 100f)
     }
 
-    private fun readCpuLoadAverage(rootAvailable: Boolean): String {
+    private fun readCpuLoadAverage(rootAvailable: Boolean, shizukuActive: Boolean): String {
         try {
             val f = File("/proc/loadavg")
             if (f.canRead()) {
@@ -586,6 +754,9 @@ class SystemTelemetryRepository(
         }
         if (rootAvailable) {
             return rootExecutor.readCpuLoadAverage().orEmpty()
+        }
+        if (shizukuActive) {
+            return shizukuManager.readLoadAvg().orEmpty()
         }
         return ""
     }
@@ -639,13 +810,11 @@ class SystemTelemetryRepository(
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val currentNowUa = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         val currentMa = if (currentNowUa != null && currentNowUa != Int.MIN_VALUE) {
-            // Normalize µA vs mA across chipsets
             if (kotlin.math.abs(currentNowUa) > 10_000) currentNowUa / 1000 else currentNowUa
         } else {
             null
         }
 
-        // Sysfs battery capacity / cycle_count (direct or via root)
         if (cycleCount == null) {
             cycleCount = readSysfsInt("/sys/class/power_supply/battery/cycle_count", rootAvailable)
         }
@@ -698,7 +867,7 @@ class SystemTelemetryRepository(
         return null
     }
 
-    private fun readThermalZones(rootAvailable: Boolean): List<ThermalZoneInfo> {
+    private fun readThermalZones(rootAvailable: Boolean, shizukuActive: Boolean): List<ThermalZoneInfo> {
         val zones = mutableListOf<ThermalZoneInfo>()
         try {
             val thermalDir = File("/sys/class/thermal")
@@ -710,11 +879,7 @@ class SystemTelemetryRepository(
                     val name = if (typeFile.canRead()) typeFile.readText().trim() else zoneDir.name
                     val rawTemp = if (tempFile.canRead()) tempFile.readText().trim().toFloatOrNull() else null
                     if (rawTemp != null && rawTemp > 0f) {
-                        val celsius = when {
-                            rawTemp > 1000f -> rawTemp / 1000f
-                            rawTemp > 150f -> rawTemp / 10f
-                            else -> rawTemp
-                        }
+                        val celsius = SystemTelemetryParsers.normalizeThermalReading(rawTemp)
                         if (celsius in 5f..120f) {
                             zones.add(ThermalZoneInfo(name = name, tempCelsius = celsius))
                         }
@@ -730,27 +895,20 @@ class SystemTelemetryRepository(
                 timeoutMs = 1500L,
             )
             if (out.success) {
-                out.output.lineSequence().take(12).forEach { line ->
-                    val parts = line.split(':')
-                    if (parts.size == 2) {
-                        val rawTemp = parts[1].trim().toFloatOrNull() ?: return@forEach
-                        val celsius = when {
-                            rawTemp > 1000f -> rawTemp / 1000f
-                            rawTemp > 150f -> rawTemp / 10f
-                            else -> rawTemp
-                        }
-                        if (celsius in 5f..120f) {
-                            zones.add(ThermalZoneInfo(name = parts[0].trim().ifBlank { "Zone" }, tempCelsius = celsius))
-                        }
-                    }
-                }
+                zones.addAll(SystemTelemetryParsers.parseThermalZonesOutput(out.output))
             }
+        }
+
+        if (zones.isEmpty() && shizukuActive) {
+            val raw = shizukuManager.readThermalZonesOutput().orEmpty()
+            zones.addAll(SystemTelemetryParsers.parseThermalZonesOutput(raw))
         }
         return zones
     }
 
-    fun readDeviceSpecs(useRoot: Boolean): DeviceSpecsInfo {
+    fun readDeviceSpecs(useRoot: Boolean, useShizuku: Boolean): DeviceSpecsInfo {
         val rootAvailable = if (useRoot) checkRootStatus() else false
+        val shizukuActive = useShizuku && shizukuManager.refreshStatus().isReady
         val memInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memInfo)
 
@@ -769,34 +927,20 @@ class SystemTelemetryRepository(
 
         val cpuCores = Runtime.getRuntime().availableProcessors()
         val cpuFreqs = (0 until cpuCores).mapNotNull { core ->
-            val path = "/sys/devices/system/cpu/cpu$core/cpufreq/scaling_cur_freq"
-            val khz = try {
-                File(path).takeIf { it.canRead() }?.readText()?.trim()?.toIntOrNull()
-            } catch (_: Throwable) {
-                null
-            }
-            khz?.div(1000)
+            readSysfsIntDirect("/sys/devices/system/cpu/cpu$core/cpufreq/scaling_cur_freq")?.div(1000)
         }
 
         val maxFreqKhz = (0 until cpuCores).maxOfOrNull { core ->
-            val path = "/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_max_freq"
-            try {
-                File(path).takeIf { it.canRead() }?.readText()?.trim()?.toIntOrNull() ?: 0
-            } catch (_: Throwable) {
-                0
-            }
+            readSysfsIntDirect("/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_max_freq") ?: 0
         } ?: 0
 
-        val governor = try {
+        val governor = runCatching {
             File("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
                 .takeIf { it.canRead() }?.readText()?.trim() ?: "schedutil"
-        } catch (_: Throwable) {
-            "N/A"
-        }
+        }.getOrDefault("Protected")
 
-        val zramLabel = readZramSwapLabel()
+        val zramLabel = readZramSwapLabel(rootAvailable, shizukuActive)
 
-        // Display metrics via DisplayManager (safe with non-visual Application Context on Android 11+)
         val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         val display: Display? = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
             ?: run {
@@ -818,34 +962,27 @@ class SystemTelemetryRepository(
             ?: fallbackDm.heightPixels
         val dpi = dm.densityDpi.takeIf { it > 0 } ?: fallbackDm.densityDpi
         val refreshRate = mode?.refreshRate ?: display?.refreshRate ?: 60f
-        val hdrCaps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            @Suppress("DEPRECATION")
+        val hdrCaps = @Suppress("DEPRECATION") run {
             val types = display?.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()
             if (types.isEmpty()) "SDR" else types.joinToString(", ") { hdrTypeName(it) }
-        } else {
-            "SDR"
         }
 
-        // Cameras
         val cameras = readCameraSpecs()
-
-        // Sensors
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        val allSensors = sm?.getSensorList(Sensor.TYPE_ALL).orEmpty()
+        val allSensorsList = sm?.getSensorList(Sensor.TYPE_ALL).orEmpty()
+        val allSensorNames = allSensorsList.map { "${it.name} (${it.vendor})" }.distinct()
 
-        val seLinux = if (rootAvailable) {
-            rootExecutor.execRoot("getenforce", timeoutMs = 1000L).output.ifBlank { "Enforcing" }
-        } else {
-            try {
+        val seLinux = when {
+            rootAvailable -> rootExecutor.execRoot("getenforce", timeoutMs = 1000L).output.ifBlank { "Enforcing" }
+            shizukuActive -> shizukuManager.getEnforceStatus() ?: "Enforcing"
+            else -> runCatching {
                 val f = File("/sys/fs/selinux/enforce")
                 if (f.canRead()) {
                     if (f.readText().trim() == "1") "Enforcing" else "Permissive"
                 } else {
                     "Enforcing (Protected)"
                 }
-            } catch (_: Throwable) {
-                "Enforcing (Protected)"
-            }
+            }.getOrDefault("Enforcing (Protected)")
         }
 
         return DeviceSpecsInfo(
@@ -871,12 +1008,14 @@ class SystemTelemetryRepository(
             hdrCapabilities = hdrCaps,
             androidVersion = Build.VERSION.RELEASE ?: "Unknown",
             apiLevel = Build.VERSION.SDK_INT,
-            securityPatch = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Build.VERSION.SECURITY_PATCH else "N/A",
+            buildId = "${Build.DISPLAY} (${Build.ID})",
+            securityPatch = Build.VERSION.SECURITY_PATCH,
             kernelVersion = System.getProperty("os.version") ?: "Unknown",
             seLinuxStatus = seLinux,
             cameras = cameras,
-            sensorsCount = allSensors.size,
-            keySensors = allSensors.take(8).map { it.name },
+            sensorsCount = allSensorsList.size,
+            keySensors = allSensorNames.take(8),
+            allSensors = allSensorNames,
         )
     }
 
@@ -933,14 +1072,13 @@ class SystemTelemetryRepository(
         }
     }
 
-    private fun readZramSwapLabel(): String {
-        return try {
-            val lines = File("/proc/meminfo").takeIf { it.canRead() }?.readLines() ?: return "Protected"
-            val swapTotalLine = lines.firstOrNull { it.startsWith("SwapTotal:") } ?: return "0 MB"
-            val kb = swapTotalLine.filter { it.isDigit() }.toLongOrNull() ?: 0L
-            com.example.util.Formatters.formatBytes(kb * 1024L)
-        } catch (_: Throwable) {
-            "Protected"
+    private fun readZramSwapLabel(rootAvailable: Boolean, shizukuActive: Boolean): String {
+        val raw = readProcMeminfoRaw(rootAvailable, shizukuActive) ?: return "Protected"
+        val parsed = SystemTelemetryParsers.parseProcMeminfo(raw)
+        return if (parsed.swapTotalBytes > 0L) {
+            "${Formatters.formatBytes(parsed.swapUsedBytes)} / ${Formatters.formatBytes(parsed.swapTotalBytes)}"
+        } else {
+            "0 MB"
         }
     }
 
@@ -966,15 +1104,21 @@ class SystemTelemetryRepository(
         return ((javaUsed + nativeUsed) / (1024f * 1024f))
     }
 
-    // --- Maintenance Actions ---
+    // --- Privilege-Aware Maintenance Actions (Root -> Shizuku -> Android System) ---
 
-    fun killBackgroundApp(packageName: String, useRoot: Boolean): MaintenanceOutcome {
+    fun killBackgroundApp(packageName: String, useRoot: Boolean, useShizuku: Boolean): MaintenanceOutcome {
         return try {
             activityManager.killBackgroundProcesses(packageName)
             if (useRoot && checkRootStatus()) {
                 val res = rootExecutor.killBackgroundPackage(packageName)
                 if (res.success) {
-                    return MaintenanceOutcome.Success("Killed background processes for $packageName")
+                    return MaintenanceOutcome.Success("Killed background processes for $packageName (Root)")
+                }
+            }
+            if (useShizuku && shizukuManager.status.value.isReady) {
+                val res = shizukuManager.killBackgroundPackage(packageName)
+                if (res.success) {
+                    return MaintenanceOutcome.Success("Killed background processes for $packageName (Shizuku)")
                 }
             }
             MaintenanceOutcome.Success("Sent background kill signal to $packageName")
@@ -983,20 +1127,26 @@ class SystemTelemetryRepository(
         }
     }
 
-    fun forceStopApp(packageName: String, useRoot: Boolean): MaintenanceOutcome {
+    fun forceStopApp(packageName: String, useRoot: Boolean, useShizuku: Boolean): MaintenanceOutcome {
         if (useRoot && checkRootStatus()) {
             val res = rootExecutor.forceStopPackage(packageName)
             if (res.success) {
-                return MaintenanceOutcome.Success("Force stopped $packageName via root")
+                return MaintenanceOutcome.Success("Force stopped $packageName via Root")
+            }
+        }
+        if (useShizuku && shizukuManager.status.value.isReady) {
+            val res = shizukuManager.forceStopPackage(packageName)
+            if (res.success) {
+                return MaintenanceOutcome.Success("Force stopped $packageName via Shizuku")
             }
         }
         return MaintenanceOutcome.OpenAppSettings(
             packageName = packageName,
-            reason = "Root not active — opened system App Info to Force Stop $packageName",
+            reason = "Standard mode — opened system App Info to Force Stop $packageName",
         )
     }
 
-    fun clearAppCache(packageName: String, useRoot: Boolean): MaintenanceOutcome {
+    fun clearAppCache(packageName: String, useRoot: Boolean, useShizuku: Boolean): MaintenanceOutcome {
         if (packageName == context.packageName) {
             context.cacheDir?.deleteRecursively()
             context.codeCacheDir?.deleteRecursively()
@@ -1007,16 +1157,41 @@ class SystemTelemetryRepository(
             val res = rootExecutor.clearAppCache(packageName)
             if (res.success) {
                 storageStatsCache.remove(packageName)
-                return MaintenanceOutcome.Success("Cleared cache for $packageName via root")
+                return MaintenanceOutcome.Success("Cleared cache for $packageName via Root")
+            }
+        }
+        if (useShizuku && shizukuManager.status.value.isReady) {
+            val res = shizukuManager.clearAppCache(packageName)
+            if (res.success) {
+                storageStatsCache.remove(packageName)
+                return MaintenanceOutcome.Success("Cleared cache for $packageName via Shizuku")
             }
         }
         return MaintenanceOutcome.OpenAppSettings(
             packageName = packageName,
-            reason = "Root not active — opened App Info to clear cache for $packageName",
+            reason = "Standard mode — opened App Info to clear cache for $packageName",
         )
     }
 
-    fun uninstallApp(packageName: String, useRoot: Boolean): MaintenanceOutcome {
+    fun trimAllCachesWithPrivilege(useRoot: Boolean, useShizuku: Boolean): MaintenanceOutcome {
+        if (useRoot && checkRootStatus()) {
+            val res = rootExecutor.trimAllDeviceCaches()
+            if (res.success) {
+                storageStatsCache.clear()
+                return MaintenanceOutcome.Success("Trimmed all app caches via Root (pm trim-caches)")
+            }
+        }
+        if (useShizuku && shizukuManager.status.value.isReady) {
+            val res = shizukuManager.trimAllCaches()
+            if (res.success) {
+                storageStatsCache.clear()
+                return MaintenanceOutcome.Success("Trimmed all app caches via Shizuku (pm trim-caches)")
+            }
+        }
+        return MaintenanceOutcome.Failure("Requires Root (su) or Shizuku bridge to run device-wide cache trim")
+    }
+
+    fun uninstallApp(packageName: String, useRoot: Boolean, useShizuku: Boolean): MaintenanceOutcome {
         if (packageName == context.packageName) {
             return MaintenanceOutcome.Failure("Cannot self-uninstall from inside App Analysis")
         }
@@ -1025,7 +1200,15 @@ class SystemTelemetryRepository(
             if (res.success) {
                 appMetaCache.remove(packageName)
                 storageStatsCache.remove(packageName)
-                return MaintenanceOutcome.Success("Uninstalled $packageName via root")
+                return MaintenanceOutcome.Success("Uninstalled $packageName via Root")
+            }
+        }
+        if (useShizuku && shizukuManager.status.value.isReady) {
+            val res = shizukuManager.uninstallPackage(packageName)
+            if (res.success) {
+                appMetaCache.remove(packageName)
+                storageStatsCache.remove(packageName)
+                return MaintenanceOutcome.Success("Uninstalled $packageName via Shizuku")
             }
         }
         return MaintenanceOutcome.OpenUninstallIntent(packageName)
@@ -1035,6 +1218,7 @@ class SystemTelemetryRepository(
         killablePackages: List<String>,
         protectedPackages: Set<String>,
         useRoot: Boolean,
+        useShizuku: Boolean,
     ): String {
         val beforeMem = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(beforeMem)
@@ -1050,43 +1234,91 @@ class SystemTelemetryRepository(
         }
 
         val rootAvailable = useRoot && checkRootStatus()
+        val shizukuActive = !rootAvailable && useShizuku && shizukuManager.status.value.isReady
+
         if (rootAvailable) {
             rootExecutor.killAllBackgroundProcesses()
             rootExecutor.dropKernelCaches()
+        } else if (shizukuActive) {
+            targets.take(12).forEach { pkg ->
+                shizukuManager.killBackgroundPackage(pkg)
+            }
         }
 
         val afterMem = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(afterMem)
         val freedBytes = (afterMem.availMem - beforeMem.availMem).coerceAtLeast(0L)
+        val modeSuffix = when {
+            rootAvailable -> " (Root kernel trim)"
+            shizukuActive -> " (Shizuku bridge)"
+            else -> ""
+        }
         return if (freedBytes > 0L) {
-            "RAM Boost complete: freed ${Formatters.formatBytes(freedBytes)} across $killedCount app(s)"
+            "RAM Boost complete$modeSuffix: freed ${Formatters.formatBytes(freedBytes)} across $killedCount app(s)"
         } else {
-            "RAM Boost sent kill signal to $killedCount background app(s)"
+            "RAM Boost sent kill signal$modeSuffix to $killedCount background app(s)"
         }
     }
 
-    fun buildDiagnosticReportText(
+    fun buildCapabilityMatrix(
         telemetry: SystemTelemetry,
-        specs: DeviceSpecsInfo,
-        apps: List<AppMetricEntry>,
-        useFahrenheit: Boolean,
-    ): String {
-        val topRamApps = apps.sortedByDescending { it.ramBytes }.take(5)
-        return buildString {
-            appendLine("=== App Analysis Diagnostic Report ===")
-            appendLine("Device: ${specs.deviceName} (Android ${specs.androidVersion} / API ${specs.apiLevel})")
-            appendLine("SoC: ${specs.socManufacturer} ${specs.socModel} (${specs.cpuCores} cores, max ${specs.cpuMaxMhz} MHz)")
-            appendLine("RAM: ${Formatters.formatBytes(telemetry.freeRamBytes)} free / ${Formatters.formatBytes(telemetry.totalRamBytes)} (${Formatters.formatPercent(telemetry.usedRamPercent)} used)")
-            appendLine("Storage: ${Formatters.formatBytes(telemetry.freeStorageBytes)} free / ${Formatters.formatBytes(telemetry.totalStorageBytes)}")
-            appendLine("Battery: ${telemetry.batteryHealth.levelPercent}% · Health ${telemetry.batteryHealth.healthPercent?.let { "$it%" } ?: telemetry.batteryHealth.healthLabel} · Cycles: ${telemetry.batteryHealth.cycleCount ?: "N/A"}")
-            appendLine("Temperature: ${Formatters.formatTemperature(telemetry.cpuTempCelsius ?: telemetry.batteryHealth.temperatureCelsius, useFahrenheit)}")
-            appendLine("Network: ${telemetry.networkType} · Down ${Formatters.formatSpeed(telemetry.downloadBytesPerSec)} · Up ${Formatters.formatSpeed(telemetry.uploadBytesPerSec)}")
-            appendLine("Root: ${if (telemetry.isRootAvailable) "Active (uid=0)" else "Standard"} · App Footprint: ${String.format(Locale.US, "%.1f MB", telemetry.appFootprintMb)}")
-            appendLine()
-            appendLine("Top RAM Consumers:")
-            topRamApps.forEachIndexed { i, app ->
-                appendLine("${i + 1}. ${app.appName} (${app.packageName}) - ${Formatters.formatBytes(app.ramBytes)} (${Formatters.formatPercent(app.ramPercent)})")
-            }
+        useRoot: Boolean,
+        useShizuku: Boolean,
+    ): List<SystemCapabilityEntry> {
+        val rootLive = useRoot && telemetry.isRootAvailable
+        val shizukuLive = useShizuku && telemetry.shizukuStatus.isReady
+        val privilegedTier = when {
+            rootLive -> CapabilityTier.ROOT
+            shizukuLive -> CapabilityTier.SHIZUKU
+            else -> null
         }
+
+        return listOf(
+            SystemCapabilityEntry(
+                id = "usage_access",
+                title = "Per-App Storage, Cache & 24h Network Stats",
+                description = "Reads StorageStatsManager & NetworkStatsManager across installed packages.",
+                activeTier = if (telemetry.isUsageStatsGranted) CapabilityTier.STANDARD else null,
+                requiredTier = CapabilityTier.STANDARD,
+                isReady = telemetry.isUsageStatsGranted,
+                remediationActionLabel = if (telemetry.isUsageStatsGranted) null else "Grant Usage Access",
+            ),
+            SystemCapabilityEntry(
+                id = "overlay_hud",
+                title = "Floating Real-Time Overlay HUD",
+                description = "Displays FPS, RAM pressure, net speed, and thermal stats above other apps.",
+                activeTier = if (telemetry.canDrawOverlays) CapabilityTier.STANDARD else null,
+                requiredTier = CapabilityTier.STANDARD,
+                isReady = telemetry.canDrawOverlays,
+                remediationActionLabel = if (telemetry.canDrawOverlays) null else "Grant Overlay",
+            ),
+            SystemCapabilityEntry(
+                id = "shizuku_bridge",
+                title = "Shizuku Shell Diagnostics & Control",
+                description = "Direct force-stop, background kill, cache trim, dumpsys meminfo & batterystats without full root.",
+                activeTier = if (shizukuLive) CapabilityTier.SHIZUKU else null,
+                requiredTier = CapabilityTier.SHIZUKU,
+                isReady = shizukuLive,
+                remediationActionLabel = if (shizukuLive) null else "Connect Shizuku",
+            ),
+            SystemCapabilityEntry(
+                id = "root_deep",
+                title = "Root Superuser Kernel Access (su)",
+                description = "Direct /proc/stat, sysfs battery design/cycle probes, SELinux inspection & page-cache drop.",
+                activeTier = if (rootLive) CapabilityTier.ROOT else null,
+                requiredTier = CapabilityTier.ROOT,
+                isReady = rootLive,
+                remediationActionLabel = if (rootLive) null else "Connect su",
+            ),
+            SystemCapabilityEntry(
+                id = "direct_force_stop",
+                title = "Direct Force-Stop & Device Cache Trim",
+                description = "Uses Root (uid=0) first, falls back to Shizuku (uid=2000), or opens Android App Info safely.",
+                activeTier = privilegedTier ?: CapabilityTier.STANDARD,
+                requiredTier = CapabilityTier.SHIZUKU,
+                isReady = privilegedTier != null,
+                remediationActionLabel = if (privilegedTier == null) "Enable Shizuku / Root" else null,
+            ),
+        )
     }
 }

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,7 +20,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -29,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.AppDesignMode
 import com.example.model.DeviceSpecsInfo
+import com.example.model.ShizukuStatus
 import com.example.ui.motion.GyroDepthLayer
 import com.example.ui.motion.LocalGyroTilt
 import com.example.ui.motion.gyro3dLayer
@@ -42,10 +49,13 @@ fun DeviceSpecsScreen(
     specs: DeviceSpecsInfo,
     uptimeMs: Long,
     isRootAvailable: Boolean,
+    shizukuStatus: ShizukuStatus = ShizukuStatus(),
     topBarExtraPadding: Dp = 0.dp,
     bottomBarExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
+    var expandSensors by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -122,10 +132,18 @@ fun DeviceSpecsScreen(
                 SpecRow("Refresh Rate", "${specs.refreshRateHz.toInt()} Hz")
                 SpecRow("HDR Support", specs.hdrCapabilities)
                 SpecRow("Android Version", "Android ${specs.androidVersion} (API ${specs.apiLevel})")
+                if (specs.buildId.isNotBlank()) {
+                    SpecRow("Build ID", specs.buildId)
+                }
                 SpecRow("Security Patch", specs.securityPatch)
                 SpecRow("System Uptime", Formatters.formatDuration(uptimeMs))
                 SpecRow("Kernel", specs.kernelVersion)
-                SpecRow("SELinux / Root", "${specs.seLinuxStatus} · ${if (isRootAvailable) "Rooted" else "Non-Root"}")
+                val privText = when {
+                    isRootAvailable -> "Root (su uid=0)"
+                    shizukuStatus.isReady -> shizukuStatus.privilegeLabel
+                    else -> "Standard"
+                }
+                SpecRow("SELinux / Privilege", "${specs.seLinuxStatus} · $privText")
             }
         }
 
@@ -134,18 +152,36 @@ fun DeviceSpecsScreen(
                 icon = Icons.Rounded.Sensors,
                 title = "Hardware Sensors (${specs.sensorsCount})",
             ) {
-                if (specs.keySensors.isEmpty()) {
+                val displayList = if (expandSensors) specs.allSensors.ifEmpty { specs.keySensors } else specs.keySensors
+                if (displayList.isEmpty()) {
                     Text(
                         text = "No hardware sensors enumerated.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    Text(
-                        text = specs.keySensors.joinToString("\n") { "• $it" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(
+                        modifier = Modifier.animateContentSize(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = displayList.joinToString("\n") { "• $it" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (specs.allSensors.size > specs.keySensors.size) {
+                            TextButton(
+                                onClick = { expandSensors = !expandSensors },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                modifier = Modifier.testTag("toggle_all_sensors_button"),
+                            ) {
+                                Text(
+                                    if (expandSensors) "Collapse Sensor List"
+                                    else "Show All ${specs.allSensors.size} Sensors",
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

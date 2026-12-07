@@ -144,17 +144,7 @@ class RootShellExecutor {
     fun readBatteryShareByUid(): Map<Int, Float> {
         val res = execRoot("dumpsys batterystats --charged", timeoutMs = 3000L)
         if (!res.success || res.output.isBlank()) return emptyMap()
-        val map = HashMap<Int, Float>()
-        val regex = Regex("""^\s*Uid\s+([0-9a-zA-Z_]+):\s+([0-9]+(?:\.[0-9]+)?)\s*\(""", RegexOption.MULTILINE)
-        for (match in regex.findAll(res.output)) {
-            val uidToken = match.groupValues[1]
-            val mah = match.groupValues[2].toFloatOrNull() ?: continue
-            val uid = parseAndroidUidToken(uidToken) ?: continue
-            map[uid] = (map[uid] ?: 0f) + mah
-        }
-        val total = map.values.sum()
-        if (total <= 0f) return emptyMap()
-        return map.mapValues { (_, v) -> ((v / total) * 100f).coerceIn(0f, 100f) }
+        return parseBatteryStatsOutput(res.output)
     }
 
     companion object {
@@ -187,6 +177,20 @@ class RootShellExecutor {
                 }
             }
             return result
+        }
+
+        fun parseBatteryStatsOutput(output: String): Map<Int, Float> {
+            val map = HashMap<Int, Float>()
+            val regex = Regex("""^\s*Uid\s+([0-9a-zA-Z_]+):\s+([0-9]+(?:\.[0-9]+)?)\s*\(""", RegexOption.MULTILINE)
+            for (match in regex.findAll(output)) {
+                val uidToken = match.groupValues[1]
+                val mah = match.groupValues[2].toFloatOrNull() ?: continue
+                val uid = parseAndroidUidToken(uidToken) ?: continue
+                map[uid] = (map[uid] ?: 0f) + mah
+            }
+            val total = map.values.sum()
+            if (total <= 0f) return emptyMap()
+            return map.mapValues { (_, v) -> ((v / total) * 100f).coerceIn(0f, 100f) }
         }
 
         fun parseAndroidUidToken(token: String): Int? {

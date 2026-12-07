@@ -44,6 +44,7 @@ backdrop = "1.0.6"
 kyantShapes = "1.2.0"
 graphicsShapes = "1.0.1"
 coreSplashscreen = "1.2.0"
+rikkaShizuku = "13.1.5"
 
 
 [libraries]
@@ -102,6 +103,8 @@ kyant-backdrop = { group = "io.github.kyant0", name = "backdrop", version.ref = 
 kyant-shapes = { group = "io.github.kyant0", name = "shapes", version.ref = "kyantShapes" }
 androidx-graphics-shapes = { group = "androidx.graphics", name = "graphics-shapes", version.ref = "graphicsShapes" }
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "coreSplashscreen" }
+rikka-shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "rikkaShizuku" }
+rikka-shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "rikkaShizuku" }
 
 
 [plugins]
