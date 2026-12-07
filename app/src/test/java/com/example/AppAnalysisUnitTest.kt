@@ -1,16 +1,30 @@
 package com.example
 
 import com.example.data.RootShellExecutor
+import com.example.model.AppDesignMode
 import com.example.model.AppMetricEntry
+import com.example.model.AppStylePreset
+import com.example.model.DiagnosticSettings
 import com.example.model.SortFilterMode
 import com.example.util.Formatters
 import com.example.viewmodel.AppAnalysisViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppAnalysisUnitTest {
+
+    @Test
+    fun diagnosticSettings_defaultsToMaximalistAndNonRoot() {
+        val defaults = DiagnosticSettings()
+        assertEquals(AppDesignMode.MAXIMALIST, defaults.designMode)
+        assertEquals(AppStylePreset.EXPRESSIVE_VIOLET, defaults.stylePreset)
+        assertFalse(defaults.rootEnabled)
+        assertFalse(defaults.overlayHudEnabled)
+        assertFalse(defaults.liveNotificationEnabled)
+    }
 
     @Test
     fun parseDumpsysMeminfoOutput_extractsPerPackagePss() {
@@ -49,28 +63,32 @@ class AppAnalysisUnitTest {
     }
 
     @Test
-    fun applyFilterAndSort_hidesInactiveZeroRamAppsAndSupportsAscendingAndKillable() {
+    fun applyFilterAndSort_hidesStoppedInactiveAppsAndIncludesActiveNonRootApps() {
         val apps = listOf(
             sampleApp("com.active.heavy", ramMb = 250, isActive = true, isBgInactive = false, netBps = 0),
             sampleApp("com.inactive.zero", ramMb = 0, isActive = false, isBgInactive = true, netBps = 0),
             sampleApp("com.active.net", ramMb = 80, isActive = true, isBgInactive = true, netBps = 50_000),
+            sampleApp("com.active.nonroot", ramMb = 0, isActive = true, isBgInactive = true, netBps = 12_000),
         )
 
         val activeOnly = AppAnalysisViewModel.applyFilterAndSort(apps, "", SortFilterMode.ACTIVE_RAM, ascending = false)
-        assertEquals(2, activeOnly.size)
+        assertEquals(3, activeOnly.size)
         assertEquals("com.active.heavy", activeOnly[0].packageName)
         assertEquals("com.active.net", activeOnly[1].packageName)
+        assertEquals("com.active.nonroot", activeOnly[2].packageName)
 
         val activeAsc = AppAnalysisViewModel.applyFilterAndSort(apps, "", SortFilterMode.ACTIVE_RAM, ascending = true)
-        assertEquals("com.active.net", activeAsc[0].packageName)
-        assertEquals("com.active.heavy", activeAsc[1].packageName)
+        assertEquals("com.active.nonroot", activeAsc[0].packageName)
+        assertEquals("com.active.net", activeAsc[1].packageName)
+        assertEquals("com.active.heavy", activeAsc[2].packageName)
 
         val killable = AppAnalysisViewModel.applyFilterAndSort(apps, "", SortFilterMode.KILLABLE)
-        assertEquals(1, killable.size)
+        assertEquals(2, killable.size)
         assertEquals("com.active.net", killable[0].packageName)
+        assertEquals("com.active.nonroot", killable[1].packageName)
 
         val internetOnly = AppAnalysisViewModel.applyFilterAndSort(apps, "", SortFilterMode.INTERNET)
-        assertEquals(1, internetOnly.size)
+        assertEquals(2, internetOnly.size)
         assertEquals("com.active.net", internetOnly[0].packageName)
     }
 

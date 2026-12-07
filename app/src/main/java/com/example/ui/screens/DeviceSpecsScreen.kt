@@ -15,8 +15,6 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,8 +25,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.model.AppDesignMode
 import com.example.model.DeviceSpecsInfo
+import com.example.ui.theme.AdaptiveDiagnosticCard
+import com.example.ui.theme.LocalAppDesignMode
+import com.example.ui.theme.LocalTelemetryMonoFont
 import com.example.util.Formatters
 
 @Composable
@@ -36,14 +39,24 @@ fun DeviceSpecsScreen(
     specs: DeviceSpecsInfo,
     uptimeMs: Long,
     isRootAvailable: Boolean,
+    topBarExtraPadding: Dp = 0.dp,
+    bottomBarExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
+    val designMode = LocalAppDesignMode.current
+    val isMinimalist = designMode == AppDesignMode.MINIMALIST
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .testTag("device_specs_list"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(
+            start = if (isMinimalist) 0.dp else 16.dp,
+            end = if (isMinimalist) 0.dp else 16.dp,
+            top = 12.dp + topBarExtraPadding,
+            bottom = 16.dp + bottomBarExtraPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (isMinimalist) 0.dp else 12.dp),
     ) {
         item(key = "soc_cpu") {
             SpecSectionCard(
@@ -144,10 +157,9 @@ private fun SpecSectionCard(
     title: String,
     content: @Composable () -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
+    AdaptiveDiagnosticCard(
+        legacyShape = RoundedCornerShape(16.dp),
+        maximalistRadius = 22.dp,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -175,6 +187,9 @@ private fun SpecSectionCard(
 
 @Composable
 private fun SpecRow(label: String, value: String) {
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -189,6 +204,7 @@ private fun SpecRow(label: String, value: String) {
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
+            fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(0.58f),
         )

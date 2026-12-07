@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,22 +23,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,11 +54,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.model.AppDesignMode
 import com.example.model.AppMetricEntry
 import com.example.model.BatteryHealthInfo
 import com.example.model.SystemTelemetry
+import com.example.ui.theme.AdaptiveDiagnosticCard
+import com.example.ui.theme.LocalAppDesignMode
 import com.example.ui.theme.LocalDiagnosticColors
+import com.example.ui.theme.LocalReduceMotion
+import com.example.ui.theme.LocalTelemetryMonoFont
 import com.example.util.Formatters
 import java.util.Locale
 
@@ -65,11 +77,19 @@ fun DiagnosticsDashboardScreen(
     tempHistoryCelsius: List<Float>,
     isTestingPing: Boolean,
     useFahrenheit: Boolean,
+    overlayHudEnabled: Boolean,
+    liveNotificationEnabled: Boolean,
+    onToggleOverlayHud: (Boolean) -> Unit,
+    onToggleLiveNotification: (Boolean) -> Unit,
     onRunLatencyTest: () -> Unit,
     onExportReport: () -> Unit,
+    topBarExtraPadding: Dp = 0.dp,
+    bottomBarExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
+    val isMinimalist = designMode == AppDesignMode.MINIMALIST
 
     val topRam = allApps.maxByOrNull { it.ramBytes }
     val topNet = allApps.maxByOrNull { it.netSpeedBytesPerSec.takeIf { s -> s > 0L } ?: it.totalDataBytes }
@@ -81,8 +101,13 @@ fun DiagnosticsDashboardScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("diagnostics_dashboard_list"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(
+            start = if (isMinimalist) 0.dp else 16.dp,
+            end = if (isMinimalist) 0.dp else 16.dp,
+            top = 12.dp + topBarExtraPadding,
+            bottom = 16.dp + bottomBarExtraPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (isMinimalist) 0.dp else 12.dp),
     ) {
         // 0. Live Pressure & CPU Gauges + Export Report
         item(key = "pressure_gauges") {
@@ -92,7 +117,18 @@ fun DiagnosticsDashboardScreen(
             )
         }
 
-        // 1. Battery Health Card (Apple-style Capacity % + Cycle Count + Wattage)
+        // 1. Real-Time FPS & Overlay HUD + Live Notification Controls
+        item(key = "fps_hud") {
+            FpsAndOverlayHudCard(
+                telemetry = telemetry,
+                overlayHudEnabled = overlayHudEnabled,
+                liveNotificationEnabled = liveNotificationEnabled,
+                onToggleOverlayHud = onToggleOverlayHud,
+                onToggleLiveNotification = onToggleLiveNotification,
+            )
+        }
+
+        // 2. Battery Health Card (Capacity % + Cycle Count + Wattage)
         item(key = "battery_health") {
             BatteryHealthCard(
                 battery = telemetry.batteryHealth,
@@ -100,7 +136,7 @@ fun DiagnosticsDashboardScreen(
             )
         }
 
-        // 2. Thermal & Temperature Zones Card + Trend Sparkline
+        // 3. Thermal & Temperature Zones Card + Trend Sparkline
         item(key = "thermal_zones") {
             ThermalDiagnosticsCard(
                 telemetry = telemetry,
@@ -109,7 +145,7 @@ fun DiagnosticsDashboardScreen(
             )
         }
 
-        // 3. Real-Time Internet Speed, Signal & Interactive Ping Test
+        // 4. Real-Time Internet Speed, Signal & Interactive Ping Test
         item(key = "network_speed") {
             NetworkSpeedCard(
                 telemetry = telemetry,
@@ -120,12 +156,11 @@ fun DiagnosticsDashboardScreen(
             )
         }
 
-        // 4. Top Resource Consumers Summary
+        // 5. Top Resource Consumers Summary
         item(key = "top_consumers") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
+            AdaptiveDiagnosticCard(
+                legacyShape = RoundedCornerShape(16.dp),
+                maximalistRadius = 22.dp,
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -140,8 +175,10 @@ fun DiagnosticsDashboardScreen(
                     TopConsumerRow(
                         icon = Icons.Rounded.Memory,
                         category = "Highest RAM",
-                        appName = topRam?.appName ?: "None active",
-                        metric = topRam?.let { "${Formatters.formatBytes(it.ramBytes)} (${Formatters.formatPercent(it.ramPercent)})" } ?: "—",
+                        appName = topRam?.takeIf { it.ramBytes > 0L }?.appName ?: (allApps.firstOrNull { it.isActive }?.appName ?: "None active"),
+                        metric = topRam?.takeIf { it.ramBytes > 0L }?.let {
+                            "${Formatters.formatBytes(it.ramBytes)} (${Formatters.formatPercent(it.ramPercent)})"
+                        } ?: "Protected (Non-Root)",
                         accent = diagColors.ram,
                     )
                     TopConsumerRow(
@@ -187,10 +224,12 @@ private fun SystemPressureOverviewCard(
     onExportReport: () -> Unit,
 ) {
     val diagColors = LocalDiagnosticColors.current
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
+
+    AdaptiveDiagnosticCard(
+        legacyShape = RoundedCornerShape(16.dp),
+        maximalistRadius = 24.dp,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -215,6 +254,7 @@ private fun SystemPressureOverviewCard(
                             }
                         },
                         style = MaterialTheme.typography.bodySmall,
+                        fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -257,13 +297,175 @@ private fun SystemPressureOverviewCard(
 }
 
 @Composable
+private fun FpsAndOverlayHudCard(
+    telemetry: SystemTelemetry,
+    overlayHudEnabled: Boolean,
+    liveNotificationEnabled: Boolean,
+    onToggleOverlayHud: (Boolean) -> Unit,
+    onToggleLiveNotification: (Boolean) -> Unit,
+) {
+    val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
+
+    val fpsRatio = (telemetry.currentFps.toFloat() / telemetry.targetRefreshRateHz.coerceAtLeast(60f)).coerceIn(0f, 1f)
+    val fpsColor = when {
+        telemetry.currentFps >= 50 -> diagColors.healthy
+        telemetry.currentFps >= 30 -> diagColors.cache
+        else -> diagColors.internet
+    }
+
+    AdaptiveDiagnosticCard(
+        legacyShape = RoundedCornerShape(16.dp),
+        maximalistRadius = 22.dp,
+        modifier = Modifier.testTag("fps_hud_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Speed,
+                        contentDescription = null,
+                        tint = fpsColor,
+                    )
+                    Column {
+                        Text(
+                            text = "Real-Time FPS & Overlay HUD",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "%.1f ms frame time · Panel %.0f Hz",
+                                telemetry.frameTimeMs,
+                                telemetry.targetRefreshRateHz,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                RadialGauge(
+                    title = "Live FPS",
+                    percent = fpsRatio * 100f,
+                    centerText = "${telemetry.currentFps}",
+                    color = fpsColor,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Layers,
+                        contentDescription = null,
+                        tint = diagColors.ram,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text(
+                            text = "Display Over Other Apps HUD",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = if (telemetry.canDrawOverlays) {
+                                "Floating pill: FPS, RAM, Net, Temp, Battery"
+                            } else {
+                                "Requires Display Over Other Apps permission"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Switch(
+                    checked = overlayHudEnabled,
+                    onCheckedChange = onToggleOverlayHud,
+                    modifier = Modifier.testTag("dashboard_overlay_hud_toggle"),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = diagColors.healthy,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column {
+                        Text(
+                            text = "Live Status Notification",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Ongoing notification bar telemetry monitor",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Switch(
+                    checked = liveNotificationEnabled,
+                    onCheckedChange = onToggleLiveNotification,
+                    modifier = Modifier.testTag("dashboard_live_notification_toggle"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun RadialGauge(
     title: String,
     percent: Float,
     centerText: String,
     color: Color,
 ) {
+    val designMode = LocalAppDesignMode.current
+    val reduceMotion = LocalReduceMotion.current
+    val monoFont = LocalTelemetryMonoFont.current
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
+
+    val animatedPercent by animateFloatAsState(
+        targetValue = percent.coerceIn(0f, 100f),
+        animationSpec = if (reduceMotion || designMode == AppDesignMode.MINIMALIST || designMode == AppDesignMode.LEGACY) {
+            tween(120)
+        } else {
+            spring()
+        },
+        label = "gauge_anim",
+    )
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -273,7 +475,7 @@ private fun RadialGauge(
             modifier = Modifier.size(72.dp),
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val stroke = 7.dp.toPx()
+                val stroke = if (designMode == AppDesignMode.MINIMALIST) 5.dp.toPx() else 7.dp.toPx()
                 drawArc(
                     color = track,
                     startAngle = 135f,
@@ -284,7 +486,7 @@ private fun RadialGauge(
                 drawArc(
                     color = color,
                     startAngle = 135f,
-                    sweepAngle = 270f * (percent.coerceIn(0f, 100f) / 100f),
+                    sweepAngle = 270f * (animatedPercent / 100f),
                     useCenter = false,
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
                 )
@@ -292,6 +494,7 @@ private fun RadialGauge(
             Text(
                 text = centerText,
                 style = MaterialTheme.typography.titleSmall,
+                fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
                 fontWeight = FontWeight.Bold,
                 color = color,
             )
@@ -310,6 +513,9 @@ private fun BatteryHealthCard(
     useFahrenheit: Boolean,
 ) {
     val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
+
     val displayHealthPct = battery.healthPercent ?: when (battery.healthLabel) {
         "Good" -> 100
         "Overheat", "Cold" -> 85
@@ -321,12 +527,10 @@ private fun BatteryHealthCard(
         else -> diagColors.internet
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("battery_health_card"),
+    AdaptiveDiagnosticCard(
+        legacyShape = RoundedCornerShape(16.dp),
+        maximalistRadius = 22.dp,
+        modifier = Modifier.testTag("battery_health_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -366,7 +570,7 @@ private fun BatteryHealthCard(
                 ) {
                     val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val stroke = 7.dp.toPx()
+                        val stroke = if (designMode == AppDesignMode.MINIMALIST) 5.dp.toPx() else 7.dp.toPx()
                         drawArc(
                             color = trackColor,
                             startAngle = -90f,
@@ -385,6 +589,7 @@ private fun BatteryHealthCard(
                     Text(
                         text = if (battery.healthPercent != null) "${battery.healthPercent}%" else battery.healthLabel,
                         style = MaterialTheme.typography.labelLarge,
+                        fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
                         fontWeight = FontWeight.Bold,
                         color = healthColor,
                     )
@@ -441,6 +646,9 @@ private fun ThermalDiagnosticsCard(
     useFahrenheit: Boolean,
 ) {
     val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
+
     val primaryTemp = telemetry.cpuTempCelsius ?: telemetry.batteryHealth.temperatureCelsius
     val tempColor = when {
         primaryTemp >= 45f -> diagColors.internet
@@ -448,12 +656,10 @@ private fun ThermalDiagnosticsCard(
         else -> diagColors.healthy
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("thermal_card"),
+    AdaptiveDiagnosticCard(
+        legacyShape = RoundedCornerShape(16.dp),
+        maximalistRadius = 22.dp,
+        modifier = Modifier.testTag("thermal_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -482,6 +688,7 @@ private fun ThermalDiagnosticsCard(
                 Text(
                     text = Formatters.formatTemperature(primaryTemp, useFahrenheit),
                     style = MaterialTheme.typography.titleMedium,
+                    fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
                     fontWeight = FontWeight.Bold,
                     color = tempColor,
                 )
@@ -538,13 +745,14 @@ private fun ThermalDiagnosticsCard(
                         Text(
                             text = Formatters.formatTemperature(zone.tempCelsius, useFahrenheit),
                             style = MaterialTheme.typography.bodySmall,
+                            fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
             } else {
                 Text(
-                    text = "Battery thermal sensor active: ${Formatters.formatTemperature(telemetry.batteryHealth.temperatureCelsius, useFahrenheit)}. Grant root for direct SoC /sys/class/thermal zone telemetry.",
+                    text = "Battery thermal sensor active: ${Formatters.formatTemperature(telemetry.batteryHealth.temperatureCelsius, useFahrenheit)}. Optional root unlocks SoC /sys/class/thermal zone telemetry.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -562,13 +770,13 @@ private fun NetworkSpeedCard(
     onRunLatencyTest: () -> Unit,
 ) {
     val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("network_speed_card"),
+    AdaptiveDiagnosticCard(
+        legacyShape = RoundedCornerShape(16.dp),
+        maximalistRadius = 22.dp,
+        modifier = Modifier.testTag("network_speed_card"),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -645,7 +853,6 @@ private fun NetworkSpeedCard(
                 )
             }
 
-            // Live Throughput Sparkline with gradient fill
             if (downHistory.size >= 2) {
                 val downColor = diagColors.internet
                 val upColor = diagColors.ram
@@ -700,7 +907,7 @@ private fun NetworkSpeedCard(
                         )
                     }
 
-                    drawSeries(downHistory, downColor, fillArea = true)
+                    drawSeries(downHistory, downColor, fillArea = designMode != AppDesignMode.MINIMALIST)
                     drawSeries(upHistory, upColor, fillArea = false)
                 }
             }
@@ -708,6 +915,7 @@ private fun NetworkSpeedCard(
             Text(
                 text = "Session total: ↓ ${Formatters.formatBytes(telemetry.totalSessionRxBytes)} · ↑ ${Formatters.formatBytes(telemetry.totalSessionTxBytes)}",
                 style = MaterialTheme.typography.bodySmall,
+                fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -721,12 +929,13 @@ private fun StatChip(
     modifier: Modifier = Modifier,
     valueColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(10.dp),
-        modifier = modifier,
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
+
+    if (designMode == AppDesignMode.MINIMALIST) {
+        Column(
+            modifier = modifier.padding(vertical = 4.dp),
+        ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
@@ -735,11 +944,39 @@ private fun StatChip(
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodyMedium,
+                fontFamily = monoFont,
                 fontWeight = FontWeight.SemiBold,
                 color = valueColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    } else {
+        Surface(
+            color = when (designMode) {
+                AppDesignMode.MAXIMALIST -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.56f)
+                AppDesignMode.LEGACY -> MaterialTheme.colorScheme.surfaceContainerHigh
+                AppDesignMode.MINIMALIST -> MaterialTheme.colorScheme.surface
+            },
+            shape = RoundedCornerShape(if (designMode == AppDesignMode.MAXIMALIST) 16.dp else 10.dp),
+            modifier = modifier,
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
+                    fontWeight = FontWeight.SemiBold,
+                    color = valueColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -752,6 +989,9 @@ private fun TopConsumerRow(
     metric: String,
     accent: Color,
 ) {
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -780,6 +1020,7 @@ private fun TopConsumerRow(
         Text(
             text = metric,
             style = MaterialTheme.typography.bodySmall,
+            fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
             fontWeight = FontWeight.Bold,
             color = accent,
         )

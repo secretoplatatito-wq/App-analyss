@@ -23,15 +23,34 @@ class RootShellExecutor {
         "/data/local/bin/su",
     )
 
-    fun hasSuBinary(): Boolean = suPaths.any { File(it).exists() }
+    fun hasSuBinary(): Boolean {
+        if (suPaths.any { File(it).exists() }) return true
+        return try {
+            val proc = ProcessBuilder("which", "su").redirectErrorStream(true).start()
+            val ok = proc.waitFor(1000L, TimeUnit.MILLISECONDS) && proc.exitValue() == 0
+            val out = if (ok) BufferedReader(InputStreamReader(proc.inputStream)).use { it.readText().trim() } else ""
+            proc.destroy()
+            out.isNotBlank()
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     fun checkRootAccess(): Boolean {
         return try {
-            val result = execRoot("id", timeoutMs = 1500L)
+            val result = execRoot("id", timeoutMs = 2500L)
             result.success && result.output.contains("uid=0")
         } catch (_: Throwable) {
             false
         }
+    }
+
+    /**
+     * Interactive root connection: triggers the su binary (`su -c id`) with a 12-second timeout
+     * so Magisk / KernelSU / APatch superuser dialogs have plenty of time for user approval.
+     */
+    fun connectRootAccess(): RootCommandResult {
+        return execRoot("id", timeoutMs = 12_000L)
     }
 
     fun execRoot(command: String, timeoutMs: Long = 2500L): RootCommandResult {

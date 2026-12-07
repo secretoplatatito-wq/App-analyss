@@ -44,8 +44,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AppDesignMode
 import com.example.model.AppMetricEntry
+import com.example.ui.theme.AdaptiveDiagnosticCard
+import com.example.ui.theme.LocalAppDesignMode
 import com.example.ui.theme.LocalDiagnosticColors
+import com.example.ui.theme.LocalTelemetryMonoFont
 import com.example.util.Formatters
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,6 +68,7 @@ fun AppDetailSheet(
 ) {
     BackHandler(onBack = onDismiss)
     val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -83,19 +88,20 @@ fun AppDetailSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val iconShape = RoundedCornerShape(if (designMode == AppDesignMode.MAXIMALIST) 16.dp else 14.dp)
                 if (iconBitmap != null) {
                     Image(
                         bitmap = iconBitmap,
                         contentDescription = app.appName,
                         modifier = Modifier
                             .size(52.dp)
-                            .clip(RoundedCornerShape(14.dp)),
+                            .clip(iconShape),
                     )
                 } else {
                     Box(
                         modifier = Modifier
                             .size(52.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(iconShape)
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -163,10 +169,9 @@ fun AppDetailSheet(
             }
 
             // Resource Breakdown
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+            AdaptiveDiagnosticCard(
+                legacyShape = RoundedCornerShape(14.dp),
+                maximalistRadius = 20.dp,
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -177,7 +182,12 @@ fun AppDetailSheet(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    DetailMetricRow("RAM Usage", "${Formatters.formatBytes(app.ramBytes)} (${Formatters.formatPercent(app.ramPercent)})", diagColors.ram)
+                    val ramDisplay = if (app.ramBytes > 0L) {
+                        "${Formatters.formatBytes(app.ramBytes)} (${Formatters.formatPercent(app.ramPercent)})"
+                    } else {
+                        "Active (Non-Root PSS Restricted)"
+                    }
+                    DetailMetricRow("RAM Usage", ramDisplay, diagColors.ram)
                     DetailMetricRow("Live Internet Speed", if (app.isUsingInternet) Formatters.formatSpeed(app.netSpeedBytesPerSec) else "Idle", diagColors.internet)
                     DetailMetricRow("24h Network Data", Formatters.formatBytes(app.totalDataBytes), diagColors.internet)
                     DetailMetricRow("Cache Size", Formatters.formatBytes(app.cacheBytes), diagColors.cache)
@@ -189,10 +199,9 @@ fun AppDetailSheet(
             }
 
             // Package Metadata
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+            AdaptiveDiagnosticCard(
+                legacyShape = RoundedCornerShape(14.dp),
+                maximalistRadius = 20.dp,
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -204,7 +213,7 @@ fun AppDetailSheet(
                         fontWeight = FontWeight.SemiBold,
                     )
                     DetailMetricRow("Version", "${app.versionName.ifBlank { "1.0" }} (${app.versionCode})", MaterialTheme.colorScheme.onSurface)
-                    DetailMetricRow("UID / PIDs", "UID ${app.uid} · ${if (app.pidList.isEmpty()) "No PIDs" else app.pidList.joinToString(", ")}", MaterialTheme.colorScheme.onSurface)
+                    DetailMetricRow("UID / PIDs", "UID ${app.uid} · ${if (app.pidList.isEmpty()) "No exposed PIDs" else app.pidList.joinToString(", ")}", MaterialTheme.colorScheme.onSurface)
                     DetailMetricRow("SDK Range", "Min ${app.minSdk} · Target ${app.targetSdk}", MaterialTheme.colorScheme.onSurface)
                     DetailMetricRow("Installed / Updated", "${Formatters.formatDate(app.firstInstallTimeMs)} · ${Formatters.formatDate(app.lastUpdateTimeMs)}", MaterialTheme.colorScheme.onSurface)
                 }
@@ -284,6 +293,9 @@ private fun DetailMetricRow(
     value: String,
     valueColor: androidx.compose.ui.graphics.Color,
 ) {
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -296,6 +308,7 @@ private fun DetailMetricRow(
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
+            fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
             fontWeight = FontWeight.SemiBold,
             color = valueColor,
         )

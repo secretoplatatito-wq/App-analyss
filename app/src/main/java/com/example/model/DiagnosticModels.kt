@@ -6,6 +6,24 @@ enum class NavTab {
     SPECS,
 }
 
+enum class AppDesignMode(
+    val title: String,
+    val subtitle: String,
+) {
+    MAXIMALIST(
+        title = "Maximalist",
+        subtitle = "Liquid Glass surfaces, M3 Expressive shapes & rich motion",
+    ),
+    MINIMALIST(
+        title = "Minimalist",
+        subtitle = "Ultra-clean flat layout, crisp hierarchy & low visual noise",
+    ),
+    LEGACY(
+        title = "Legacy Mode",
+        subtitle = "Original App Analysis appearance with all live updates",
+    ),
+}
+
 enum class ThemeMode {
     SYSTEM,
     LIGHT,
@@ -13,6 +31,7 @@ enum class ThemeMode {
 }
 
 enum class AppStylePreset(val label: String) {
+    EXPRESSIVE_VIOLET("Expressive Violet"),
     GOOGLE("Google Clean"),
     CYBER("Cyber Cyan"),
     EMERALD("Emerald Pulse"),
@@ -20,7 +39,7 @@ enum class AppStylePreset(val label: String) {
 }
 
 enum class SortFilterMode(val label: String) {
-    ACTIVE_RAM("Active RAM"),
+    ACTIVE_RAM("Active Apps"),
     INTERNET("Internet"),
     KILLABLE("Killable"),
     TOP_RAM("Top RAM"),
@@ -54,6 +73,7 @@ data class AppMetricEntry(
     val dataSizeBytes: Long,
     val batterySharePercent: Float,
     val pidList: List<Int> = emptyList(),
+    val lastTimeUsedMs: Long = 0L,
     val versionName: String = "",
     val versionCode: Long = 0L,
     val targetSdk: Int = 0,
@@ -106,6 +126,9 @@ data class SystemTelemetry(
     val linkDownstreamKbps: Int = 0,
     val signalStrengthDbm: Int? = null,
     val pingLatencyMs: Int? = null,
+    val currentFps: Int = 60,
+    val frameTimeMs: Float = 16.6f,
+    val targetRefreshRateHz: Float = 60f,
     val cpuUsagePercent: Float? = null,
     val cpuLoadAverage: String = "",
     val uptimeMs: Long = 0L,
@@ -115,6 +138,7 @@ data class SystemTelemetry(
     val appFootprintMb: Float = 0f,
     val isRootAvailable: Boolean = false,
     val isUsageStatsGranted: Boolean = false,
+    val canDrawOverlays: Boolean = false,
     val lastScanTimestampMs: Long = 0L,
 ) {
     val usedRamBytes: Long
@@ -183,18 +207,21 @@ sealed interface ConfirmDialogState {
 
     data class TripleUninstall(
         val apps: List<AppMetricEntry>,
-        val step: Int, // 1, 2, or 3
+        val step: Int,
         val acknowledgedFinalWarning: Boolean = false,
     ) : ConfirmDialogState
 }
 
 data class DiagnosticSettings(
+    val designMode: AppDesignMode = AppDesignMode.MAXIMALIST,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val stylePreset: AppStylePreset = AppStylePreset.GOOGLE,
+    val stylePreset: AppStylePreset = AppStylePreset.EXPRESSIVE_VIOLET,
     val compactMode: Boolean = false,
     val refreshIntervalMs: Long = 2000L,
     val useFahrenheit: Boolean = false,
-    val rootEnabled: Boolean = true,
+    val rootEnabled: Boolean = false,
     val showSystemApps: Boolean = false,
+    val overlayHudEnabled: Boolean = false,
+    val liveNotificationEnabled: Boolean = false,
     val protectedPackages: Set<String> = emptySet(),
 )

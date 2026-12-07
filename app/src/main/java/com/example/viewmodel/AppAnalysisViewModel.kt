@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.MaintenanceOutcome
 import com.example.data.SettingsStore
 import com.example.data.SystemTelemetryRepository
+import com.example.model.AppDesignMode
 import com.example.model.AppMetricEntry
 import com.example.model.AppStylePreset
 import com.example.model.BatchActionType
@@ -17,6 +18,7 @@ import com.example.model.NavTab
 import com.example.model.SortFilterMode
 import com.example.model.SystemTelemetry
 import com.example.model.ThemeMode
+import com.example.service.DiagnosticOverlayService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,6 +46,7 @@ data class MainUiState(
     val isInitialLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isTestingPing: Boolean = false,
+    val isConnectingRoot: Boolean = false,
     val telemetry: SystemTelemetry = SystemTelemetry(),
     val allApps: List<AppMetricEntry> = emptyList(),
     val visibleApps: List<AppMetricEntry> = emptyList(),
@@ -67,7 +70,7 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
     private val settingsStore = SettingsStore(application.applicationContext)
 
     private val _uiState = MutableStateFlow(
-        MainUiState(settings = settingsStore.load()),
+        MainUiState(settings = settingsStore.loadInitialBlocking()),
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
@@ -471,6 +474,10 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(showSettingsSheet = visible) }
     }
 
+    fun updateDesignMode(mode: AppDesignMode) {
+        updateSettings { it.copy(designMode = mode) }
+    }
+
     fun updateThemeMode(mode: ThemeMode) {
         updateSettings { it.copy(themeMode = mode) }
     }
@@ -488,12 +495,64 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun updateUseFahrenheit(useFahrenheit: Boolean) {
-        updateSettings { it.copy(useFahrenheit = useFahrenheit) }
+        updateSettings {
+            val next = it.copy(useFahrenheit = useFahrenheit)
+            syncOverlayService(next)
+            next
+        }
+    }
+
+    fun updateOverlayHudEnabled(enabled: Boolean) {
+        updateSettings {
+            val next = it.copy(overlayHudEnabled = enabled)
+            syncOverlayService(next)
+            next
+        }
+    }
+
+    fun updateLiveNotificationEnabled(enabled: Boolean) {
+        updateSettings {
+            val next = it.copy(liveNotificationEnabled = enabled)
+            syncOverlayService(next)
+            next
+        }
+    }
+
+    fun syncOverlayService(settings: DiagnosticSettings = _uiState.value.settings) {
+        runCatching {
+            DiagnosticOverlayService.syncServiceState(
+                context = getApplication<Application>().applicationContext,
+                showOverlay = settings.overlayHudEnabled,
+                showNotification = settings.liveNotificationEnabled,
+                useFahrenheit = settings.useFahrenheit,
+            )
+        }
     }
 
     fun updateRootEnabled(enabled: Boolean) {
-        updateSettings { it.copy(rootEnabled = enabled) }
-        refreshNow()
+        if (enabled) {
+            connectRootAccess()
+        } else {
+            updateSettings { it.copy(rootEnabled = false) }
+            refreshNow()
+        }
+    }
+
+    fun connectRootAccess() {
+        if (_uiState.value.isConnectingRoot) return
+        _uiState.update { it.copy(isConnectingRoot = true) }
+        viewModelScope.launch {
+            val (granted, msg) = withContext(Dispatchers.IO) {
+                repository.connectRootAccess()
+            }
+            updateSettings { it.copy(rootEnabled = granted) }
+            _uiState.update { it.copy(isConnectingRoot = false) }
+            _effects.tryEmit(UiEffect.ShowMessage(msg))
+            if (granted) {
+                performScanOnce()
+                loadDeviceSpecs()
+            }
+        }
     }
 
     fun updateShowSystemApps(show: Boolean) {
@@ -502,22 +561,16 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun recheckRoot() {
-        viewModelScope.launch {
-            val hasRoot = withContext(Dispatchers.IO) { repository.checkRootStatus(forceRefresh = true) }
-            _effects.tryEmit(
-                UiEffect.ShowMessage(
-                    if (hasRoot) "Root access confirmed (uid=0)" else "Root binary/permission not detected",
-                ),
-            )
-            performScanOnce()
-        }
+        connectRootAccess()
     }
 
     private fun updateSettings(transform: (DiagnosticSettings) -> DiagnosticSettings) {
+        val nextSettings = transform(_uiState.value.settings)
         _uiState.update { state ->
-            val next = transform(state.settings)
-            settingsStore.save(next)
-            state.copy(settings = next)
+            state.copy(settings = nextSettings)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsStore.save(nextSettings)
         }
     }
 
@@ -546,10 +599,12 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
             val base = when (mode) {
                 SortFilterMode.ACTIVE_RAM -> {
                     queryFiltered
-                        .filter { it.isActive && it.ramBytes > 0L }
+                        .filter { it.isActive }
                         .sortedWith(
                             compareByDescending<AppMetricEntry> { it.ramBytes }
-                                .thenByDescending { it.netSpeedBytesPerSec },
+                                .thenByDescending { it.netSpeedBytesPerSec }
+                                .thenByDescending { it.lastTimeUsedMs }
+                                .thenByDescending { it.totalDataBytes + it.cacheBytes },
                         )
                 }
                 SortFilterMode.INTERNET -> {
@@ -562,13 +617,19 @@ class AppAnalysisViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 SortFilterMode.KILLABLE -> {
                     queryFiltered
-                        .filter { it.isBackgroundInactive && it.ramBytes > 0L }
-                        .sortedByDescending { it.ramBytes }
+                        .filter { it.isBackgroundInactive && (it.ramBytes > 0L || it.isActive) }
+                        .sortedWith(
+                            compareByDescending<AppMetricEntry> { it.ramBytes }
+                                .thenByDescending { it.lastTimeUsedMs },
+                        )
                 }
                 SortFilterMode.TOP_RAM -> {
                     queryFiltered
                         .filter { it.ramBytes > 0L || it.isActive }
-                        .sortedByDescending { it.ramBytes }
+                        .sortedWith(
+                            compareByDescending<AppMetricEntry> { it.ramBytes }
+                                .thenByDescending { it.lastTimeUsedMs },
+                        )
                 }
                 SortFilterMode.CACHE -> {
                     queryFiltered

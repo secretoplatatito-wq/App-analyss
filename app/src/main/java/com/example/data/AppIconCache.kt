@@ -10,12 +10,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 
 /**
- * Memory-bounded LRU icon cache to keep App Analysis total RAM footprint well under 30 MB.
- * Icons are downsampled to 72x72 px (~20 KB each), capped at 56 entries (~1.1 MB max).
+ * High-capacity icon cache for crisp high-resolution app icons without artificial RAM limits.
  */
 class AppIconCache(private val packageManager: PackageManager) {
 
-    private val cache = object : LruCache<String, ImageBitmap>(56) {
+    private val cache = object : LruCache<String, ImageBitmap>(512) {
         override fun sizeOf(key: String, value: ImageBitmap): Int = 1
     }
 
@@ -50,6 +49,6 @@ class AppIconCache(private val packageManager: PackageManager) {
     }
 
     companion object {
-        private const val ICON_PX = 72
+        private const val ICON_PX = 128
     }
 }

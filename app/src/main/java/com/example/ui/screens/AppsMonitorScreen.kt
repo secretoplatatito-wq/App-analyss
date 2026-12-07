@@ -2,13 +2,24 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,17 +55,19 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,20 +76,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.AppDesignMode
 import com.example.model.AppMetricEntry
 import com.example.model.BatchActionType
 import com.example.model.SortFilterMode
 import com.example.model.SystemTelemetry
+import com.example.ui.theme.AdaptiveDiagnosticCard
+import com.example.ui.theme.LocalAppDesignMode
 import com.example.ui.theme.LocalDiagnosticColors
+import com.example.ui.theme.LocalGlassAmbientBackdrop
+import com.example.ui.theme.LocalReduceMotion
+import com.example.ui.theme.LocalTelemetryMonoFont
+import com.example.ui.theme.liquidGlassFloatingSurface
 import com.example.util.Formatters
 
 @Composable
@@ -88,6 +111,8 @@ fun AppsMonitorScreen(
     sortAscending: Boolean,
     compactMode: Boolean,
     useFahrenheit: Boolean,
+    rootEnabled: Boolean,
+    isConnectingRoot: Boolean,
     isMultiSelectActive: Boolean,
     selectedPackages: Set<String>,
     protectedPackages: Set<String>,
@@ -101,10 +126,13 @@ fun AppsMonitorScreen(
     onToggleAppSelection: (String) -> Unit,
     onInspectApp: (AppMetricEntry) -> Unit,
     onQuickRamBoost: () -> Unit,
+    onConnectRoot: () -> Unit,
     onForceStopApp: (AppMetricEntry) -> Unit,
     onKillApp: (AppMetricEntry) -> Unit,
     onBatchAction: (BatchActionType) -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
+    topBarExtraPadding: Dp = 0.dp,
+    bottomBarExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     if (isMultiSelectActive) {
@@ -112,20 +140,40 @@ fun AppsMonitorScreen(
     }
 
     val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
+    val isMaximalist = designMode == AppDesignMode.MAXIMALIST
+    val isMinimalist = designMode == AppDesignMode.MINIMALIST
+    val ambientBackdrop = LocalGlassAmbientBackdrop.current
+    val isDark = isSystemInDarkTheme()
 
     Column(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 10.dp),
+            contentPadding = PaddingValues(
+                start = if (isMinimalist) 0.dp else 16.dp,
+                end = if (isMinimalist) 0.dp else 16.dp,
+                top = 10.dp + topBarExtraPadding,
+                bottom = 14.dp + bottomBarExtraPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(
+                when {
+                    isMinimalist -> 0.dp
+                    compactMode -> 6.dp
+                    isMaximalist -> 12.dp
+                    else -> 10.dp
+                },
+            ),
         ) {
-            // Compact System Summary Strip + Quick RAM Boost
+            // System Summary Strip + Connect Root + Quick RAM Boost
             item(key = "telemetry_strip") {
                 CompactTelemetrySummaryCard(
                     telemetry = telemetry,
                     useFahrenheit = useFahrenheit,
+                    rootEnabled = rootEnabled,
+                    isConnectingRoot = isConnectingRoot,
+                    onConnectRoot = onConnectRoot,
                     onQuickRamBoost = onQuickRamBoost,
                 )
             }
@@ -133,16 +181,15 @@ fun AppsMonitorScreen(
             // Usage Access Prompt if not granted yet
             if (!telemetry.isUsageStatsGranted) {
                 item(key = "usage_banner") {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
+                    AdaptiveDiagnosticCard(
+                        accentTint = MaterialTheme.colorScheme.primaryContainer,
+                        legacyShape = RoundedCornerShape(14.dp),
+                        maximalistRadius = 22.dp,
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(horizontal = if (isMinimalist) 16.dp else 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -154,7 +201,7 @@ fun AppsMonitorScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                                 Text(
-                                    text = "Grant Usage Access for exact cache, storage, and per-app network stats.",
+                                    text = "Grant Usage Access for cache, storage, and per-app network stats.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
@@ -172,12 +219,23 @@ fun AppsMonitorScreen(
 
             // Search + Multi-Select + Sort Toggle
             item(key = "search_and_controls") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = if (isMinimalist) 16.dp else 0.dp,
+                        vertical = if (isMinimalist) 10.dp else 0.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val fieldShape = when (designMode) {
+                            AppDesignMode.MAXIMALIST -> RoundedCornerShape(22.dp)
+                            AppDesignMode.MINIMALIST -> RoundedCornerShape(6.dp)
+                            AppDesignMode.LEGACY -> RoundedCornerShape(14.dp)
+                        }
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = onSearchQueryChange,
@@ -196,40 +254,95 @@ fun AppsMonitorScreen(
                                 }
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = fieldShape,
+                            colors = when (designMode) {
+                                AppDesignMode.MAXIMALIST -> OutlinedTextFieldDefaults.colors(
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.56f),
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.38f),
+                                )
+                                AppDesignMode.MINIMALIST -> OutlinedTextFieldDefaults.colors(
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                )
+                                AppDesignMode.LEGACY -> OutlinedTextFieldDefaults.colors()
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("app_search_input"),
                         )
-                        FilledTonalButton(
-                            onClick = onToggleMultiSelect,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.testTag("toggle_multiselect_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Checklist,
-                                contentDescription = stringResource(R.string.cd_select_mode),
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isMultiSelectActive) "Done" else "Select")
+                        if (isMinimalist) {
+                            TextButton(
+                                onClick = onToggleMultiSelect,
+                                modifier = Modifier.testTag("toggle_multiselect_button"),
+                            ) {
+                                Text(if (isMultiSelectActive) "Done" else "Select")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onToggleMultiSelect,
+                                shape = if (isMaximalist) RoundedCornerShape(20.dp) else ButtonDefaults.filledTonalShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                                modifier = Modifier.testTag("toggle_multiselect_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Checklist,
+                                    contentDescription = stringResource(R.string.cd_select_mode),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (isMultiSelectActive) "Done" else "Select")
+                            }
                         }
                     }
 
-                    // Sort / Resource Filter Chips
+                    // Sort / Resource Filter Chips (Minimalist uses crisp underlined text tabs; Max/Legacy use chips)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isMinimalist) 14.dp else 8.dp),
                     ) {
                         SortFilterMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = sortMode == mode,
-                                onClick = { onSortModeChange(mode) },
-                                label = { Text(mode.label) },
-                                modifier = Modifier.testTag("filter_${mode.name.lowercase()}"),
-                            )
+                            val selected = sortMode == mode
+                            if (isMinimalist) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .clickable { onSortModeChange(mode) }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("filter_${mode.name.lowercase()}"),
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(24.dp)
+                                            .height(2.dp)
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                            ),
+                                    )
+                                }
+                            } else {
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSortModeChange(mode) },
+                                    label = { Text(mode.label) },
+                                    shape = if (isMaximalist) RoundedCornerShape(20.dp) else FilterChipDefaults.shape,
+                                    modifier = Modifier.testTag("filter_${mode.name.lowercase()}"),
+                                )
+                            }
                         }
                     }
 
@@ -249,8 +362,9 @@ fun AppsMonitorScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = "${apps.size} shown",
+                                text = "${apps.size} active",
                                 style = MaterialTheme.typography.labelMedium,
+                                fontFamily = if (!isMaximalist && !isMinimalist) null else LocalTelemetryMonoFont.current,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             TextButton(
@@ -272,20 +386,26 @@ fun AppsMonitorScreen(
                         }
                     }
                 }
+                if (isMinimalist) {
+                    HorizontalDivider(
+                        thickness = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                    )
+                }
             }
 
             // Selection Header when Multi-Select is active
             if (isMultiSelectActive) {
                 item(key = "selection_bar") {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                    AdaptiveDiagnosticCard(
+                        accentTint = MaterialTheme.colorScheme.secondaryContainer,
+                        legacyShape = RoundedCornerShape(12.dp),
+                        maximalistRadius = 18.dp,
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -317,11 +437,9 @@ fun AppsMonitorScreen(
 
             if (apps.isEmpty()) {
                 item(key = "empty_state") {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
+                    AdaptiveDiagnosticCard(
+                        legacyShape = RoundedCornerShape(14.dp),
+                        maximalistRadius = 24.dp,
                     ) {
                         Column(
                             modifier = Modifier
@@ -342,7 +460,7 @@ fun AppsMonitorScreen(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Inactive apps using 0 MB RAM are hidden. Try clearing search, switching filter tabs, or granting Usage Access / Root.",
+                                text = "Force-stopped or completely off apps are hidden. Try clearing search, switching filter tabs, or granting Usage Access.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -378,47 +496,41 @@ fun AppsMonitorScreen(
         }
 
         // Batch Action Bar (Clear Cache, Clear RAM, Force Stop, Uninstall)
-        AnimatedVisibility(visible = selectedPackages.isNotEmpty()) {
-            Surface(
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
+        AnimatedVisibility(
+            visible = selectedPackages.isNotEmpty(),
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+        ) {
+            if (isMaximalist) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .liquidGlassFloatingSurface(
+                            backdrop = ambientBackdrop,
+                            shape = RoundedCornerShape(28.dp),
+                            surfaceTint = if (isDark) {
+                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+                            } else {
+                                Color.White.copy(alpha = 0.72f)
+                            },
+                        ),
                 ) {
-                    BatchActionButton(
-                        icon = Icons.Rounded.CleaningServices,
-                        label = "Cache",
-                        tint = diagColors.cache,
-                        onClick = { onBatchAction(BatchActionType.CLEAR_CACHE) },
-                        testTag = "batch_clear_cache",
-                    )
-                    BatchActionButton(
-                        icon = Icons.Rounded.Memory,
-                        label = "Clear RAM",
-                        tint = diagColors.ram,
-                        onClick = { onBatchAction(BatchActionType.CLEAR_RAM) },
-                        testTag = "batch_clear_ram",
-                    )
-                    BatchActionButton(
-                        icon = Icons.Rounded.PowerSettingsNew,
-                        label = "Force Stop",
-                        tint = diagColors.internet,
-                        onClick = { onBatchAction(BatchActionType.FORCE_STOP) },
-                        testTag = "batch_force_stop",
-                    )
-                    BatchActionButton(
-                        icon = Icons.Rounded.DeleteForever,
-                        label = "Uninstall",
-                        tint = MaterialTheme.colorScheme.error,
-                        onClick = { onBatchAction(BatchActionType.UNINSTALL) },
-                        testTag = "batch_uninstall",
-                    )
+                    BatchActionRow(diagColors = diagColors, onBatchAction = onBatchAction)
+                }
+            } else {
+                Surface(
+                    tonalElevation = if (isMinimalist) 0.dp else 6.dp,
+                    shadowElevation = if (isMinimalist) 0.dp else 8.dp,
+                    color = if (isMinimalist) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        if (isMinimalist) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.75f))
+                        }
+                        BatchActionRow(diagColors = diagColors, onBatchAction = onBatchAction)
+                    }
                 }
             }
         }
@@ -426,25 +538,86 @@ fun AppsMonitorScreen(
 }
 
 @Composable
+private fun BatchActionRow(
+    diagColors: com.example.ui.theme.DiagnosticColors,
+    onBatchAction: (BatchActionType) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        BatchActionButton(
+            icon = Icons.Rounded.CleaningServices,
+            label = "Cache",
+            tint = diagColors.cache,
+            onClick = { onBatchAction(BatchActionType.CLEAR_CACHE) },
+            testTag = "batch_clear_cache",
+        )
+        BatchActionButton(
+            icon = Icons.Rounded.Memory,
+            label = "Clear RAM",
+            tint = diagColors.ram,
+            onClick = { onBatchAction(BatchActionType.CLEAR_RAM) },
+            testTag = "batch_clear_ram",
+        )
+        BatchActionButton(
+            icon = Icons.Rounded.PowerSettingsNew,
+            label = "Force Stop",
+            tint = diagColors.internet,
+            onClick = { onBatchAction(BatchActionType.FORCE_STOP) },
+            testTag = "batch_force_stop",
+        )
+        BatchActionButton(
+            icon = Icons.Rounded.DeleteForever,
+            label = "Uninstall",
+            tint = MaterialTheme.colorScheme.error,
+            onClick = { onBatchAction(BatchActionType.UNINSTALL) },
+            testTag = "batch_uninstall",
+        )
+    }
+}
+
+@Composable
 private fun CompactTelemetrySummaryCard(
     telemetry: SystemTelemetry,
     useFahrenheit: Boolean,
+    rootEnabled: Boolean,
+    isConnectingRoot: Boolean,
+    onConnectRoot: () -> Unit,
     onQuickRamBoost: () -> Unit,
 ) {
     val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
+    val reduceMotion = LocalReduceMotion.current
+    val monoFont = LocalTelemetryMonoFont.current
+    val isMinimalist = designMode == AppDesignMode.MINIMALIST
+
+    val targetProgress = (telemetry.usedRamPercent / 100f).coerceIn(0f, 1f)
     val ramProgress by animateFloatAsState(
-        targetValue = (telemetry.usedRamPercent / 100f).coerceIn(0f, 1f),
-        animationSpec = spring(),
+        targetValue = targetProgress,
+        animationSpec = if (reduceMotion || isMinimalist) tween(120) else spring(),
         label = "ram_progress",
     )
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
+    val fpsColor = when {
+        telemetry.currentFps >= 50 -> diagColors.healthy
+        telemetry.currentFps >= 30 -> diagColors.cache
+        else -> diagColors.internet
+    }
+
+    val isRootActive = rootEnabled && telemetry.isRootAvailable
+
+    AdaptiveDiagnosticCard(
+        legacyShape = RoundedCornerShape(16.dp),
+        maximalistRadius = 26.dp,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(
+                horizontal = if (isMinimalist) 16.dp else 16.dp,
+                vertical = if (isMinimalist) 14.dp else 16.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -464,58 +637,159 @@ private fun CompactTelemetrySummaryCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Surface(
-                        color = if (telemetry.isRootAvailable) diagColors.healthyContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(20.dp),
+
+                if (isMinimalist) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        Text(
+                            text = "${telemetry.currentFps} FPS",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = monoFont,
+                            color = fpsColor,
+                        )
+                        TextButton(
+                            onClick = onConnectRoot,
+                            enabled = !isConnectingRoot,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("connect_root_pill_button"),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = if (telemetry.isRootAvailable) diagColors.healthy else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(13.dp),
-                            )
                             Text(
-                                text = if (telemetry.isRootAvailable) "ROOT" else "STD",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
+                                text = when {
+                                    isConnectingRoot -> "su..."
+                                    isRootActive -> "ROOT"
+                                    else -> "Connect su"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isRootActive) diagColors.healthy else MaterialTheme.colorScheme.primary,
                             )
                         }
+                        TextButton(
+                            onClick = onQuickRamBoost,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("quick_ram_boost_button"),
+                        ) {
+                            Text("Boost", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
-
-                    FilledTonalButton(
-                        onClick = onQuickRamBoost,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("quick_ram_boost_button"),
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = "Quick RAM Boost",
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("Boost", style = MaterialTheme.typography.labelMedium)
+                        // Live FPS Pill
+                        Surface(
+                            color = fpsColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(20.dp),
+                        ) {
+                            Text(
+                                text = "${telemetry.currentFps} FPS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
+                                fontWeight = FontWeight.Bold,
+                                color = fpsColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            )
+                        }
+
+                        // Clickable Connect su / Root Pill
+                        Surface(
+                            color = if (isRootActive) diagColors.healthyContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable(enabled = !isConnectingRoot, onClick = onConnectRoot)
+                                .testTag("connect_root_pill_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (isConnectingRoot) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Shield,
+                                        contentDescription = "Connect to su root",
+                                        tint = if (isRootActive) diagColors.healthy else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        isConnectingRoot -> "su..."
+                                        isRootActive -> "ROOT"
+                                        else -> "Connect su"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isRootActive) diagColors.healthy else MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = onQuickRamBoost,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("quick_ram_boost_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = "Quick RAM Boost",
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Boost", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { ramProgress },
-                color = diagColors.ram,
-                trackColor = diagColors.ramContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-            )
+            if (isMinimalist) {
+                LinearProgressIndicator(
+                    progress = { ramProgress },
+                    color = diagColors.ram,
+                    trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                )
+            } else if (designMode == AppDesignMode.MAXIMALIST) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(diagColors.ramContainer.copy(alpha = 0.55f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(ramProgress.coerceAtLeast(0.03f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(diagColors.ram, MaterialTheme.colorScheme.primary),
+                                ),
+                            ),
+                    )
+                }
+            } else {
+                LinearProgressIndicator(
+                    progress = { ramProgress },
+                    color = diagColors.ram,
+                    trackColor = diagColors.ramContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -551,6 +825,8 @@ private fun CompactTelemetrySummaryCard(
 
 @Composable
 private fun MetricMiniPill(label: String, value: String, color: Color) {
+    val designMode = LocalAppDesignMode.current
+    val monoFont = LocalTelemetryMonoFont.current
     Column {
         Text(
             text = label,
@@ -560,6 +836,7 @@ private fun MetricMiniPill(label: String, value: String, color: Color) {
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
+            fontFamily = if (designMode == AppDesignMode.LEGACY) null else monoFont,
             fontWeight = FontWeight.SemiBold,
             color = color,
         )
@@ -581,19 +858,23 @@ private fun AppProcessRowCard(
     onKill: () -> Unit,
 ) {
     val diagColors = LocalDiagnosticColors.current
+    val designMode = LocalAppDesignMode.current
+    val reduceMotion = LocalReduceMotion.current
+    val monoFont = LocalTelemetryMonoFont.current
+    val isMinimalist = designMode == AppDesignMode.MINIMALIST
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            },
-        ),
-        shape = RoundedCornerShape(14.dp),
+    val clipShape = when (designMode) {
+        AppDesignMode.MAXIMALIST -> RoundedCornerShape(22.dp)
+        AppDesignMode.MINIMALIST -> RoundedCornerShape(0.dp)
+        AppDesignMode.LEGACY -> RoundedCornerShape(14.dp)
+    }
+
+    AdaptiveDiagnosticCard(
+        isHighlighted = isSelected,
+        legacyShape = RoundedCornerShape(14.dp),
+        maximalistRadius = 22.dp,
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(clipShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -601,8 +882,11 @@ private fun AppProcessRowCard(
             .testTag("app_row_${app.packageName}"),
     ) {
         Column(
-            modifier = Modifier.padding(if (compactMode) 10.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactMode) 5.dp else 8.dp),
+            modifier = Modifier.padding(
+                horizontal = if (isMinimalist) 16.dp else if (compactMode) 10.dp else 12.dp,
+                vertical = if (isMinimalist) 12.dp else if (compactMode) 10.dp else 12.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (compactMode || isMinimalist) 6.dp else 8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -617,20 +901,21 @@ private fun AppProcessRowCard(
                     )
                 }
 
-                val iconSize = if (compactMode) 34.dp else 40.dp
+                val iconSize = if (compactMode || isMinimalist) 34.dp else 42.dp
+                val iconShape = RoundedCornerShape(if (designMode == AppDesignMode.MAXIMALIST) 14.dp else 8.dp)
                 if (iconBitmap != null) {
                     Image(
                         bitmap = iconBitmap,
                         contentDescription = stringResource(R.string.cd_app_icon),
                         modifier = Modifier
                             .size(iconSize)
-                            .clip(RoundedCornerShape(10.dp)),
+                            .clip(iconShape),
                     )
                 } else {
                     Box(
                         modifier = Modifier
                             .size(iconSize)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(iconShape)
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -664,16 +949,32 @@ private fun AppProcessRowCard(
                             )
                         }
                         if (app.isUsingInternet) {
+                            val pulseAlpha = if (designMode == AppDesignMode.MAXIMALIST && !reduceMotion) {
+                                val inf = rememberInfiniteTransition(label = "net_pulse")
+                                val a by inf.animateFloat(
+                                    initialValue = 1f,
+                                    targetValue = 0.35f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(700),
+                                        repeatMode = RepeatMode.Reverse,
+                                    ),
+                                    label = "net_alpha",
+                                )
+                                a
+                            } else {
+                                1f
+                            }
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(7.dp)
+                                    .alpha(pulseAlpha)
                                     .clip(CircleShape)
                                     .background(diagColors.internet),
                             )
                         }
                     }
                     Text(
-                        text = if (compactMode) app.importanceLabel else "${app.importanceLabel} · ${app.packageName}",
+                        text = if (compactMode || isMinimalist) app.importanceLabel else "${app.importanceLabel} · ${app.packageName}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -681,87 +982,171 @@ private fun AppProcessRowCard(
                     )
                 }
 
-                // One-Click Force Stop / Kill buttons
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (app.isBackgroundInactive) {
-                        OutlinedButton(
-                            onClick = onKill,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("kill_btn_${app.packageName}"),
+                // One-Click Force Stop / Kill buttons (Minimalist uses crisp text buttons; Max/Legacy use pills)
+                if (isMinimalist) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (app.isBackgroundInactive) {
+                            TextButton(
+                                onClick = onKill,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("kill_btn_${app.packageName}"),
+                            ) {
+                                Text("Kill", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        TextButton(
+                            onClick = onForceStop,
+                            colors = ButtonDefaults.textButtonColors(contentColor = diagColors.internet),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("force_stop_btn_${app.packageName}"),
                         ) {
-                            Text("Kill", style = MaterialTheme.typography.labelMedium)
+                            Text("Stop", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    FilledTonalButton(
-                        onClick = onForceStop,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = diagColors.internetContainer,
-                            contentColor = diagColors.internet,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("force_stop_btn_${app.packageName}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.StopCircle,
-                            contentDescription = stringResource(R.string.action_force_stop),
-                            modifier = Modifier.size(16.dp),
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (app.isBackgroundInactive) {
+                            OutlinedButton(
+                                onClick = onKill,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("kill_btn_${app.packageName}"),
+                            ) {
+                                Text("Kill", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onForceStop,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = diagColors.internetContainer,
+                                contentColor = diagColors.internet,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("force_stop_btn_${app.packageName}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.StopCircle,
+                                contentDescription = stringResource(R.string.action_force_stop),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Stop", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
+            val ramBadgeValue = if (app.ramBytes > 0L) {
+                "${Formatters.formatBytes(app.ramBytes)} (${Formatters.formatPercent(app.ramPercent)})"
+            } else {
+                "Active (${app.importanceLabel})"
+            }
+
+            if (isMinimalist) {
+                // True Minimalist: ultra-clean inline tabular telemetry with small color dots, zero pill clutter
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MinimalMetricInline(color = diagColors.ram, text = ramBadgeValue, monoFont = monoFont)
+                    if (app.isUsingInternet || app.totalDataBytes > 0L) {
+                        val netText = if (app.isUsingInternet) {
+                            Formatters.formatSpeed(app.netSpeedBytesPerSec)
+                        } else {
+                            Formatters.formatBytes(app.totalDataBytes)
+                        }
+                        MinimalMetricInline(color = diagColors.internet, text = netText, monoFont = monoFont)
+                    }
+                    if (app.cacheBytes > 0L) {
+                        MinimalMetricInline(
+                            color = diagColors.cache,
+                            text = Formatters.formatBytes(app.cacheBytes),
+                            monoFont = monoFont,
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Stop", style = MaterialTheme.typography.labelMedium)
                     }
                 }
-            }
-
-            // Resource Bars & Color-Coded Badges: Blue=RAM, Red=Internet, Yellow=Cache
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ResourceBadge(
-                    label = "RAM",
-                    value = "${Formatters.formatBytes(app.ramBytes)} (${Formatters.formatPercent(app.ramPercent)})",
-                    fgColor = diagColors.ram,
-                    bgColor = diagColors.ramContainer,
-                    modifier = Modifier.weight(1.2f),
-                )
-                if (app.isUsingInternet || app.totalDataBytes > 0L) {
-                    val netText = if (app.isUsingInternet) {
-                        Formatters.formatSpeed(app.netSpeedBytesPerSec)
-                    } else {
-                        Formatters.formatBytes(app.totalDataBytes)
+            } else {
+                // Resource Bars & Color-Coded Badges: Blue=RAM, Red=Internet, Yellow=Cache
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ResourceBadge(
+                        label = "RAM",
+                        value = ramBadgeValue,
+                        fgColor = diagColors.ram,
+                        bgColor = diagColors.ramContainer,
+                        monoFont = if (designMode == AppDesignMode.LEGACY) null else monoFont,
+                        modifier = Modifier.weight(1.2f),
+                    )
+                    if (app.isUsingInternet || app.totalDataBytes > 0L) {
+                        val netText = if (app.isUsingInternet) {
+                            Formatters.formatSpeed(app.netSpeedBytesPerSec)
+                        } else {
+                            Formatters.formatBytes(app.totalDataBytes)
+                        }
+                        ResourceBadge(
+                            label = "NET",
+                            value = netText,
+                            fgColor = diagColors.internet,
+                            bgColor = diagColors.internetContainer,
+                            monoFont = if (designMode == AppDesignMode.LEGACY) null else monoFont,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
-                    ResourceBadge(
-                        label = "NET",
-                        value = netText,
-                        fgColor = diagColors.internet,
-                        bgColor = diagColors.internetContainer,
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (app.cacheBytes > 0L) {
+                        ResourceBadge(
+                            label = "CACHE",
+                            value = Formatters.formatBytes(app.cacheBytes),
+                            fgColor = diagColors.cache,
+                            bgColor = diagColors.cacheContainer,
+                            monoFont = if (designMode == AppDesignMode.LEGACY) null else monoFont,
+                            modifier = Modifier.weight(0.9f),
+                        )
+                    }
                 }
-                if (app.cacheBytes > 0L) {
-                    ResourceBadge(
-                        label = "CACHE",
-                        value = Formatters.formatBytes(app.cacheBytes),
-                        fgColor = diagColors.cache,
-                        bgColor = diagColors.cacheContainer,
-                        modifier = Modifier.weight(0.9f),
-                    )
-                }
-            }
 
-            // Segmented Multi-Color Bar (Blue=RAM, Red=Internet, Yellow=Cache)
-            if (!compactMode) {
-                SegmentedResourceBar(
-                    ramBytes = app.ramBytes,
-                    netScoreBytes = if (app.isUsingInternet) app.netSpeedBytesPerSec * 120L else (app.totalDataBytes / 20L),
-                    cacheBytes = app.cacheBytes,
-                    ramColor = diagColors.ram,
-                    netColor = diagColors.internet,
-                    cacheColor = diagColors.cache,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                )
+                // Segmented Multi-Color Bar (Blue=RAM, Red=Internet, Yellow=Cache)
+                if (!compactMode) {
+                    SegmentedResourceBar(
+                        ramBytes = app.ramBytes.coerceAtLeast(if (app.isActive) 1L else 0L),
+                        netScoreBytes = if (app.isUsingInternet) app.netSpeedBytesPerSec * 120L else (app.totalDataBytes / 20L),
+                        cacheBytes = app.cacheBytes,
+                        ramColor = diagColors.ram,
+                        netColor = diagColors.internet,
+                        cacheColor = diagColors.cache,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun MinimalMetricInline(
+    color: Color,
+    text: String,
+    monoFont: androidx.compose.ui.text.font.FontFamily,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = monoFont,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -776,7 +1161,7 @@ private fun SegmentedResourceBar(
     trackColor: Color,
 ) {
     val total = (ramBytes + netScoreBytes + cacheBytes).coerceAtLeast(1L).toFloat()
-    val ramWeight = (ramBytes / total).coerceAtLeast(0.04f)
+    val ramWeight = (ramBytes / total).coerceAtLeast(0.06f)
     val netWeight = (netScoreBytes / total).coerceAtLeast(0f)
     val cacheWeight = (cacheBytes / total).coerceAtLeast(0f)
 
@@ -818,11 +1203,13 @@ private fun ResourceBadge(
     value: String,
     fgColor: Color,
     bgColor: Color,
+    monoFont: androidx.compose.ui.text.font.FontFamily?,
     modifier: Modifier = Modifier,
 ) {
+    val designMode = LocalAppDesignMode.current
     Surface(
-        color = bgColor,
-        shape = RoundedCornerShape(8.dp),
+        color = if (designMode == AppDesignMode.MAXIMALIST) bgColor.copy(alpha = 0.78f) else bgColor,
+        shape = RoundedCornerShape(if (designMode == AppDesignMode.MAXIMALIST) 12.dp else 8.dp),
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -835,6 +1222,7 @@ private fun ResourceBadge(
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelMedium,
+                fontFamily = monoFont,
                 fontWeight = FontWeight.SemiBold,
                 color = fgColor,
                 maxLines = 1,

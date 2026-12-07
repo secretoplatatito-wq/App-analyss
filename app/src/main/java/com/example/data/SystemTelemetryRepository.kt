@@ -27,6 +27,7 @@ import android.os.Process
 import android.os.StatFs
 import android.os.SystemClock
 import android.os.storage.StorageManager
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.WindowManager
@@ -107,6 +108,18 @@ class SystemTelemetryRepository(
         return available
     }
 
+    fun connectRootAccess(): Pair<Boolean, String> {
+        val result = rootExecutor.connectRootAccess()
+        val granted = result.success && result.output.contains("uid=0")
+        cachedRootAvailable = granted
+        val msg = when {
+            granted -> "Connected to su root (uid=0)"
+            rootExecutor.hasSuBinary() -> "su prompt denied or timed out — grant Root for App Analysis in Magisk / KernelSU / APatch"
+            else -> "No su binary detected on device — running in Standard non-root mode"
+        }
+        return granted to msg
+    }
+
     fun isUsageStatsPermissionGranted(): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -166,10 +179,31 @@ class SystemTelemetryRepository(
         val cpuUsage = readCpuUsagePercent(rootAvailable)
         val cpuLoadAvg = readCpuLoadAverage(rootAvailable)
 
-        // 5. Discover Apps
-        refreshAppMetaCacheIfNeeded(rootAvailable)
+        // 5. Recent UsageStats (active apps when Usage Access granted)
+        val usageLastTimeMap = HashMap<String, Long>()
+        val recentlyUsedPkgs = HashSet<String>()
+        if (usageGranted) {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val stats = usm.queryUsageStats(
+                UsageStatsManager.INTERVAL_DAILY,
+                nowMs - 24L * 60 * 60 * 1000L,
+                nowMs,
+            )
+            stats?.forEach { us ->
+                val prev = usageLastTimeMap[us.packageName] ?: 0L
+                if (us.lastTimeUsed > prev) {
+                    usageLastTimeMap[us.packageName] = us.lastTimeUsed
+                }
+                if (us.lastTimeUsed >= nowMs - 2L * 60 * 60 * 1000L) {
+                    recentlyUsedPkgs.add(us.packageName)
+                }
+            }
+        }
 
-        // 6. Per-App RAM (Root dumpsys meminfo or ActivityManager running processes)
+        // 6. Discover Apps (Launcher + Running + UsageStats + optional Root)
+        refreshAppMetaCacheIfNeeded(rootAvailable, usageLastTimeMap.keys)
+
+        // 7. Per-App RAM (Root dumpsys meminfo or ActivityManager running processes)
         val pidsByPkg = HashMap<String, MutableList<Int>>()
         val amRamKbByPkg = HashMap<String, Long>()
         val backgroundInactivePkgs = HashSet<String>()
@@ -205,22 +239,6 @@ class SystemTelemetryRepository(
         val rootRamKbByPkg = if (rootAvailable) rootExecutor.readPerPackageRamKb() else emptyMap()
         val ramKbByPkg = if (rootRamKbByPkg.isNotEmpty()) rootRamKbByPkg else amRamKbByPkg
 
-        // 7. Recent UsageStats (active apps in last 15 minutes when Usage Access granted)
-        val recentlyUsedPkgs = HashSet<String>()
-        if (usageGranted) {
-            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-            val stats = usm.queryUsageStats(
-                UsageStatsManager.INTERVAL_DAILY,
-                nowMs - 15 * 60 * 1000L,
-                nowMs,
-            )
-            stats?.forEach { us ->
-                if (us.lastTimeUsed >= nowMs - 10 * 60 * 1000L) {
-                    recentlyUsedPkgs.add(us.packageName)
-                }
-            }
-        }
-
         // 8. Refresh StorageStats & NetworkStats every 12 seconds to stay ultra-lightweight
         if (usageGranted && (nowMs - lastStorageScanMs > 12_000L || storageStatsCache.isEmpty())) {
             lastStorageScanMs = nowMs
@@ -240,7 +258,15 @@ class SystemTelemetryRepository(
             val ramKb = ramKbByPkg[meta.packageName] ?: 0L
             val ramBytes = ramKb * 1024L
             val pids = pidsByPkg[meta.packageName].orEmpty()
-            val isActive = ramBytes > 0L || pids.isNotEmpty() || recentlyUsedPkgs.contains(meta.packageName)
+            val lastUsedMs = usageLastTimeMap[meta.packageName] ?: 0L
+            val isStopped = try {
+                val flags = packageManager.getApplicationInfo(meta.packageName, 0).flags
+                (flags and ApplicationInfo.FLAG_STOPPED) != 0
+            } catch (_: Throwable) {
+                false
+            }
+            val isVeryRecent = lastUsedMs >= nowMs - 10L * 60 * 1000L
+            val isActive = ramBytes > 0L || pids.isNotEmpty() || recentlyUsedPkgs.contains(meta.packageName) || !isStopped
 
             val ramPercent = if (totalRam > 0L && ramBytes > 0L) {
                 ((ramBytes.toFloat() / totalRam.toFloat()) * 100f).coerceIn(0f, 100f)
@@ -285,13 +311,16 @@ class SystemTelemetryRepository(
 
             val impCode = importanceByPkg[meta.packageName]
             val impLabel = when {
-                impCode == null && ramBytes > 0L -> "Active (Root)"
-                impCode == null -> if (isActive) "Recent" else "Off"
-                impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "Foreground"
-                impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE -> "Service"
-                impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE -> "Visible"
-                impCode >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED -> "Cached"
-                else -> "Background"
+                !isActive -> "Stopped"
+                impCode != null && impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "Foreground"
+                impCode != null && impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE -> "Service"
+                impCode != null && impCode <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE -> "Visible"
+                impCode != null && impCode >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED -> "Cached"
+                impCode != null -> "Background"
+                ramBytes > 0L -> "Active (Root)"
+                isVeryRecent -> "Active"
+                recentlyUsedPkgs.contains(meta.packageName) -> "Recent"
+                else -> "Awake"
             }
 
             entries.add(
@@ -302,7 +331,7 @@ class SystemTelemetryRepository(
                     isSystemApp = meta.isSystemApp,
                     isActive = isActive,
                     isBackgroundInactive = backgroundInactivePkgs.contains(meta.packageName) ||
-                        (ramBytes > 0L && !recentlyUsedPkgs.contains(meta.packageName)),
+                        (isActive && !isVeryRecent && impCode == null),
                     importanceLabel = impLabel,
                     ramBytes = ramBytes,
                     ramPercent = ramPercent,
@@ -314,6 +343,7 @@ class SystemTelemetryRepository(
                     dataSizeBytes = dataBytes,
                     batterySharePercent = batteryShare,
                     pidList = pids,
+                    lastTimeUsedMs = lastUsedMs,
                     versionName = meta.versionName,
                     versionCode = meta.versionCode,
                     targetSdk = meta.targetSdk,
@@ -325,6 +355,9 @@ class SystemTelemetryRepository(
         }
 
         val appFootprintMb = measureSelfFootprintMb()
+        val (fpsVal, frameMs) = FpsMonitor.snapshot()
+        val targetHz = readDefaultRefreshRateHz()
+        val canOverlay = Settings.canDrawOverlays(context)
 
         val telemetry = SystemTelemetry(
             totalRamBytes = totalRam,
@@ -339,6 +372,9 @@ class SystemTelemetryRepository(
             linkDownstreamKbps = linkDownKbps,
             signalStrengthDbm = signalDbm,
             pingLatencyMs = lastPingLatencyMs,
+            currentFps = fpsVal.coerceAtMost(targetHz.toInt().coerceAtLeast(60)),
+            frameTimeMs = frameMs,
+            targetRefreshRateHz = targetHz,
             cpuUsagePercent = cpuUsage,
             cpuLoadAverage = cpuLoadAvg,
             uptimeMs = SystemClock.elapsedRealtime(),
@@ -348,28 +384,44 @@ class SystemTelemetryRepository(
             appFootprintMb = appFootprintMb,
             isRootAvailable = rootAvailable,
             isUsageStatsGranted = usageGranted,
+            canDrawOverlays = canOverlay,
             lastScanTimestampMs = nowMs,
         )
 
         return telemetry to entries
     }
 
-    private fun refreshAppMetaCacheIfNeeded(rootAvailable: Boolean) {
-        if (appMetaCache.isNotEmpty() && !rootAvailable) return
+    private fun readDefaultRefreshRateHz(): Float {
+        val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        return display?.mode?.refreshRate ?: display?.refreshRate ?: 60f
+    }
 
+    private fun refreshAppMetaCacheIfNeeded(
+        rootAvailable: Boolean,
+        usagePackages: Collection<String>,
+    ) {
         val discoveredPackages = LinkedHashSet<String>()
 
-        // Launcher-visible apps (works Android 11-17 with <queries>)
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = packageManager.queryIntentActivities(launcherIntent, 0)
-        resolved.forEach { info ->
-            discoveredPackages.add(info.activityInfo.packageName)
+        if (appMetaCache.isEmpty()) {
+            // Launcher-visible apps (works Android 11-17 with <queries>)
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            packageManager.queryIntentActivities(launcherIntent, 0).forEach { info ->
+                discoveredPackages.add(info.activityInfo.packageName)
+            }
+            // Any MAIN activity packages
+            packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN), 0).forEach { info ->
+                discoveredPackages.add(info.activityInfo.packageName)
+            }
         }
 
         // Running processes
         activityManager.runningAppProcesses.orEmpty().forEach { proc ->
             proc.pkgList?.forEach { discoveredPackages.add(it) }
         }
+
+        // UsageStats packages
+        discoveredPackages.addAll(usagePackages)
 
         // Always include self
         discoveredPackages.add(context.packageName)
